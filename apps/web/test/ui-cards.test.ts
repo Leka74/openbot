@@ -32,7 +32,7 @@ describe.skipIf(!enabled)("generative UI against the dev mock", () => {
   let mock: RunningMock
   let browser: Browser
   beforeAll(async () => {
-    mock = await startMock(0, ["--fast"])
+    mock = await startMock(["--fast"])
     browser = await chromium.launch({ executablePath: chromiumPath })
     mkdirSync(screenshotDir, { recursive: true })
   }, 30_000)

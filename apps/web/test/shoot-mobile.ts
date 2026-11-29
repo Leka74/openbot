@@ -520,14 +520,14 @@ if (import.meta.main) {
       ? ["dark"]
       : ["dark", "light"]
   const wanted = args.filter((a) => !a.startsWith("--"))
-  const mock = await startMock(0, ["--fast"])
+  const mock = await startMock(["--fast"])
   let emptyMock: Awaited<ReturnType<typeof startMock>> | undefined
   const browser = await chromium.launch({ executablePath: chromiumPath })
   let failed = 0
   try {
     for (const scene of SCENES.filter((s) => wanted.length === 0 || wanted.some((w) => s.name.startsWith(w)))) {
       for (const theme of themes) {
-        if (scene.empty) emptyMock ??= await startMock(0, ["--fast", "--empty"])
+        if (scene.empty) emptyMock ??= await startMock(["--fast", "--empty"])
         const { page, errors, close } = await openDevice(
           browser,
           scene.empty ? emptyMock!.url : mock.url,

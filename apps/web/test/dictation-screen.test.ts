@@ -55,7 +55,7 @@ describe.skipIf(!existsSync(chromiumPath))("dictation against the dev mock", () 
   let mock: RunningMock
   let browser: Browser
   beforeAll(async () => {
-    mock = await startMock(0, ["--fast"])
+    mock = await startMock(["--fast"])
     browser = await chromium.launch({ executablePath: chromiumPath, args: FAKE_MICROPHONE })
   }, 30_000)
   afterAll(async () => {
