@@ -19,6 +19,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 const native = (id: string) => id as TurnId
@@ -141,7 +142,7 @@ describe("harness-initiated turns", () => {
           receipt,
           startedWhileBusy,
           turns: yield* turnsOf(dm),
-          texts: (yield* driver.turns).map((t) => t.input.text),
+          texts: (yield* driver.turns).map((t) => withoutTurnContext(t.input.text)),
           replies: messagesOf(yield* transcript(dm))
             .filter((m) => m.role === "bot")
             .map((m) => m.text),

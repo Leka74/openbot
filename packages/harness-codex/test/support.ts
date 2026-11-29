@@ -283,8 +283,9 @@ export const makeSessionInput = (
     placement: makePlacement(cwd),
     instructions: {
       text: "You are Scout, an OpenBot.",
-      sections: { base: "You are Scout, an OpenBot.", persona: "", team: "", memoryIndex: "", placement: "" },
+      sections: { base: "You are Scout, an OpenBot.", persona: "", placement: "" },
       hash: "h1",
+      turnContext: { team: "", memoryIndex: "", text: "", hash: "c" },
     },
     mcp: [
       {

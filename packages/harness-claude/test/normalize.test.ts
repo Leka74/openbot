@@ -197,6 +197,21 @@ describe("ClaudeEventPipeline × claude-basic.jsonl", () => {
     })
     expect(ofTag(second.events, "Usage")[0]!.usage.costUsd).toBeCloseTo(0.5)
   })
+
+  test("a resumed session with a known baseline charges its first turn, and a restarted total counts whole", async () => {
+    const pipeline = new ClaudeEventPipeline({ resumed: true, sessionId: "s", costBaseline: 5 })
+    const result = (total: number) => ({
+      type: "result",
+      subtype: "success",
+      total_cost_usd: total,
+      usage: { input_tokens: 3, output_tokens: 1 },
+    })
+    pipeline.send(turnId(1), "u1")
+    expect(ofTag(pipeline.message(result(5.75)).events, "Usage")[0]!.usage.costUsd).toBeCloseTo(0.75)
+    pipeline.send(turnId(2), "u2")
+    expect(ofTag(pipeline.message(result(0.25)).events, "Usage")[0]!.usage.costUsd).toBeCloseTo(0.25)
+    expect(pipeline.totalCost).toBeCloseTo(0.25)
+  })
 })
 
 describe("ClaudeEventPipeline × live recordings", () => {

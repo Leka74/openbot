@@ -85,9 +85,11 @@ export interface PipelineOptions {
   readonly imageChars?: number
   /**
    * The session was resumed: the first `result`'s cumulative `total_cost_usd` includes earlier
-   * turns, so it only establishes the cost baseline (sdk-claude.md §18).
+   * turns (sdk-claude.md §18). Without `costBaseline` it only establishes the baseline.
    */
   readonly resumed?: boolean
+  /** The resumed session's last `total_cost_usd` seen by this brain: the first result is charged the difference. */
+  readonly costBaseline?: number | undefined
   /** Native session id already bound by the caller (suppresses a duplicate `SessionBound`). */
   readonly sessionId?: string | undefined
   /**
@@ -248,13 +250,19 @@ export class ClaudeEventPipeline {
     this.outputChars = options.outputChars ?? 16_000
     this.structuredChars = options.structuredChars ?? 4000
     this.imageChars = options.imageChars ?? 512 * 1024
-    this.resumedBaselinePending = options.resumed ?? false
+    this.resumedBaselinePending = (options.resumed ?? false) && options.costBaseline === undefined
+    this.lastTotalCost = options.costBaseline
     this.sessionId = options.sessionId
     this.hostNodeId = options.hostNodeId
     this.newTurnId = options.newTurnId ?? (() => `cli-turn-${++this.harnessTurns}`)
   }
 
   // ------------------------------------------------------------------------ queries
+
+  /** The CLI's running `total_cost_usd` for this session, once a result reported it. */
+  get totalCost(): number | undefined {
+    return this.lastTotalCost
+  }
 
   /** The turn the CLI is working on (head of the FIFO), if it is a turn. */
   get activeTurnId(): TurnId | undefined {
@@ -667,8 +675,9 @@ export class ClaudeEventPipeline {
     if (total !== undefined) {
       if (this.resumedBaselinePending) this.resumedBaselinePending = false
       else {
-        const delta = total - (this.lastTotalCost ?? 0)
-        if (delta > 0) cost = delta
+        const previous = this.lastTotalCost ?? 0
+        const spent = total >= previous ? total - previous : total
+        if (spent > 0) cost = spent
       }
       this.lastTotalCost = total
     }

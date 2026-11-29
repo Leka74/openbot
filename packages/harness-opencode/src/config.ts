@@ -196,9 +196,8 @@ export const modelId = (ref: { readonly providerID: string; readonly id: string 
 export const INSTRUCTION_KEYS = {
   base: "openbot.base",
   persona: "openbot.persona",
-  team: "openbot.team",
-  memoryIndex: "openbot.memory",
   placement: "openbot.placement",
+  slack: "openbot.slack",
 } as const
 
 export const INSTRUCTION_KEY_PREFIX = "openbot."

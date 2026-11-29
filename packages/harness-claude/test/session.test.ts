@@ -518,6 +518,34 @@ describe("Claude session (fake query)", () => {
       }),
     ))
 
+  test("a resume in the same brain charges its first turn the cost since the last known total", () =>
+    run(
+      Effect.gen(function* () {
+        const totals = [0.4, 0.55]
+        const env = yield* makeEnv({
+          script: (fake, input) => {
+            const id = nextMsgId()
+            fake.emit(frames.init())
+            fake.emit(frames.assistant(id, { type: "text", text: "ok" }))
+            fake.emit(frames.result({ ...echo(input.uuid), total_cost_usd: totals.shift() }))
+          },
+        })
+        const costOfOneTurn = (input: OpenSessionInput) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const session = yield* env.driver.openSession(input)
+              const collector = yield* collect(session.events)
+              yield* session.startTurn({ turnId: turnId(1), text: "hi", attachments: [] })
+              yield* collector.waitFor(has("TurnCompleted"), "turn")
+              const usage = collector.events.find((e) => e._tag === "Usage")
+              return usage?._tag === "Usage" ? usage.usage.costUsd : undefined
+            }),
+          )
+        expect(yield* costOfOneTurn(env.input)).toBeCloseTo(0.4)
+        expect(yield* costOfOneTurn({ ...env.input, nativeSessionId: "uuid-1" })).toBeCloseTo(0.15)
+      }),
+    ))
+
   test("brain-mcp-hands placement disables every built-in tool", () =>
     run(
       Effect.gen(function* () {

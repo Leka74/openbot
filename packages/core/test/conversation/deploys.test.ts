@@ -19,6 +19,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 const noReport: BootRecoveryReport = {
@@ -138,8 +139,10 @@ describe("resume", () => {
       appLayer(),
     )
     expect(out.handles.map((h) => h.turnId)[0]).toBe("trn_carried" as TurnId)
-    expect(out.handles[0]!.input.text).toContain("and the docs too")
-    expect(out.handles[1]!.input.text).toContain("[Your last turn here was cut off before you finished")
+    expect(withoutTurnContext(out.handles[0]!.input.text)).toContain("and the docs too")
+    expect(withoutTurnContext(out.handles[1]!.input.text)).toContain(
+      "[Your last turn here was cut off before you finished",
+    )
     expect(out.turns.find((t) => t.id === ("trn_carried" as TurnId))).toMatchObject({
       trigger: "user",
       status: "completed",
@@ -177,8 +180,8 @@ describe("resume", () => {
     )
     const [, again, resumed] = out.handles
     expect(again!.turnId).toBe("trn_queued" as TurnId)
-    expect(again!.input.text).toContain("hello")
-    expect(resumed!.input.text).toContain("[Your last turn here was cut off")
+    expect(withoutTurnContext(again!.input.text)).toContain("hello")
+    expect(withoutTurnContext(resumed!.input.text)).toContain("[Your last turn here was cut off")
     expect(out.turns.find((t) => t.id === ("trn_queued" as TurnId))?.status).toBe("completed")
   })
 })

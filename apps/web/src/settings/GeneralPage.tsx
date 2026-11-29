@@ -126,7 +126,7 @@ export function GeneralPage(): ReactNode {
         />
         <SettingsRow
           title="Compact idle Bots"
-          description="When a Bot with a long conversation has been idle for 10 minutes, compact its context so its next reply starts faster and uses less of your plan."
+          description="When a Bot with a long conversation has been idle for 50 minutes, compact its context so its next reply starts faster and uses less of your plan."
           control={
             <Switch
               checked={settings.compactIdleBots}

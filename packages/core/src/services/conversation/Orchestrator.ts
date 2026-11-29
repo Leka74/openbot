@@ -4,7 +4,7 @@
  * per bot, shared by all of its conversations), interrupts, New session / Compact, group deletion,
  * gateway tool approvals, delivery outcomes and the boot recovery hook.
  *
- * - Runners live in the layer scope and evict themselves after 15 idle minutes. Different bots run
+ * - Runners live in the layer scope and evict themselves after 55 idle minutes. Different bots run
  *   in parallel; one bot runs one turn at a time.
  * - Delivery outcomes are kept in memory (they do not survive a restart, D2.5); resolved outcomes
  *   stay available to `awaitDelivery` for a bounded window.

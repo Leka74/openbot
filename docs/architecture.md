@@ -130,7 +130,7 @@ export interface OpenSessionInput {
   readonly sessionKey: string // sessionKeyOf(bot.id, bot.directConversationId)
   readonly nativeSessionId: string | undefined // resume when defined
   readonly placement: ResolvedPlacement // §3.3
-  readonly instructions: RenderedInstructions // §4.3.7 persona + team + memory index + node description
+  readonly instructions: RenderedInstructions // §4.3.7 persona + node description; team + groups + memory index as turnContext
   readonly mcp: ReadonlyArray<McpBinding> // §3.4; never put tokens on argv
   readonly model: string | undefined
   readonly effort: string | undefined
@@ -362,11 +362,11 @@ core/src/
     BotService.ts         CRUD, avatar defaults (FNV-1a of id), direct conversation creation, sections, newSession, compact
     ConversationService.ts groups, membership, read state, history paging, rename/hide
     Orchestrator.ts       messages.send; routing; one runner per BOT; interrupts; group deletion; boot recovery hooks
-    BotRunner.ts          one fiber per bot (D5.0); owns the bot's single scoped HarnessSession (opened lazily, compacted after 10 idle min when its context is large, idle-evicted after 15 min, reopened with resume); FIFO of Deliveries from all its conversations; each turn belongs to one conversation; steer (same conversation only) vs queue
+    BotRunner.ts          one fiber per bot (D5.0); owns the bot's single scoped HarnessSession (opened lazily, compacted after 50 idle min when its context is large, idle-evicted after 55 min, reopened with resume); FIFO of Deliveries from all its conversations; each turn belongs to one conversation; steer (same conversation only) vs queue
     TurnIngest.ts         HarnessEvent → TranscriptEntry upserts (EntryId allocation by native key, revisions, finalize on turn end, aborted marking), Turn records, activity, usage
     GroupRouter.ts        decides target bots for a group message (D5.1)
     Messaging.ts          bot→bot (message_bot), bot→group (post_to_group), handoff_task; hop limits; event entries
-    InstructionRenderer.ts persona + team roster + memory index + placement promptAppend → RenderedInstructions
+    InstructionRenderer.ts persona + placement promptAppend + Slack → RenderedInstructions.text; team roster + groups + memory index → turnContext
     BackgroundTasks.ts    background tasks (D5.7, §4.3.8): start/queue (≤ 3 running per bot), one ephemeral harness session per task, its steps (TaskRepo), approvals labelled with the task, task-result deliveries (`results`), cancel, boot `recover`
   services/automation/     — WP-core-b
     ApprovalService.ts    policy eval (rules), RuntimeRequest lifecycle (create → card entry → Deferred → resolve/expire), allow-always rule creation, boot-time expiry, onRequest implementation for runners, ask_user/request_approval tools (non-blocking, D3.3)
@@ -459,21 +459,22 @@ Writes are **committed before publishing**.
 
 #### 4.3.7 Instructions
 
-`InstructionRenderer` assembles, in order:
+`InstructionRenderer` assembles the system instructions (`text`), in order:
 
 1. OpenBot base (who you are, that you are a Bot in a team, how to use the openbot tools, the async rules for `ask_user`/approvals, `start_task` for long work, and the rule to talk like a person and never describe the mechanics — principles only, never example phrases, D5.7);
 2. the bot's `instructions`;
-3. the team roster (name, label, harness, one line each);
-4. the memory index (`MEMORY.md`, capped at 4 KB);
-5. `placement.promptAppend`.
+3. `placement.promptAppend` and the project folders;
+4. the Slack section while Slack is connected.
 
-Adapters inject the result as:
+Adapters inject `text` as:
 
-- Claude: `systemPrompt.append` with `snapshot: false` semantics (a new session on change);
+- Claude: `systemPrompt.append` with `snapshot: false` (a change reopens the session with resume and the new text);
 - Codex: `developerInstructions`;
 - OpenCode: instruction entries.
 
-A background task's own session gets the same text plus a "Right now" section (`renderTaskSection`): one piece of work for yourself, the final answer comes back to you (not to the owner), no questions to the owner (say what you need in the result).
+The **turn context** (`turnContext`) holds what changes often: the team roster (name, label, harness, one line each), the group chats the bot is in, and the memory index (`MEMORY.md`, capped at 4 KB). It is never in `text`, so a `remember` or a new teammate does not reopen the session or invalidate its prompt cache (measured 2026-11-29: 88 of 104 cache misses within the 1 h TTL followed a memory change). The runner appends it, between `[Your team, groups and memory, as of now]` and `[End of your team, groups and memory]`, to the next turn's text when the session has not read its hash yet: a new session, a change, a compaction (Compact, idle compaction or a harness `compacted` notice), or a turn that carried it and did not complete. The hash the session read is kept in the session record (`turnContextHash`), so a resume does not send it again. A `/skill` command turn never carries it; the next turn does.
+
+A background task's own session gets the same `text` plus a "Right now" section (`renderTaskSection`): one piece of work for yourself, the final answer comes back to you (not to the owner), no questions to the owner (say what you need in the result). The section is the same for every task, so a bot's tasks share a prompt cache; the task's title, the origin's recent messages, the brief and the turn context come in its first turn. A task that compacts part-way keeps only what the summary kept of the turn context.
 
 #### 4.3.8 Background tasks (D5.7)
 
@@ -484,7 +485,7 @@ main turn ─ start_task {title, brief} ─▶ BackgroundTasks.start → Task(qu
                                                      │ pump: ≤ maxPerBot (3) running per bot, FIFO
                                                      ▼
             placement.resolve → issuer.issue(claims + taskId) → renderer.render + task section
-            → driver.openSession(sessionKey "<bot>:<task>", fresh) → startTurn(origin's recent messages + brief)
+            → driver.openSession(sessionKey "<bot>:<task>", fresh) → startTurn(title + origin's recent messages + brief + turn context)
             update_task → BackgroundTasks.update → steer into the running turn (capabilities.steer) | next turn of the same session
             events → TaskIngest → TaskRepo.putStep (never conversation entries) + roster task.upserted (throttled)
             approvals → ApprovalService.evaluate(ctx.task, recordDecision) → card in the origin conversation, labelled

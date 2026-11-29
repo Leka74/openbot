@@ -82,6 +82,7 @@ import {
 } from "../../ports/services.ts"
 import { ownerOnlySkills } from "./internal/skills.ts"
 import { capUtf8, compact, hashText, messageWithAttachments, orDie } from "./internal/util.ts"
+import { renderTurnContext } from "./InstructionRenderer.ts"
 import { addUsage, itemFields, type TurnTerminal } from "./TurnIngest.ts"
 
 export interface BackgroundTasksOptions {
@@ -123,12 +124,13 @@ const TASK_RESTART_NOTE =
 
 /**
  * The task section appended to the bot's instructions in the task's own session. States the rules;
- * no example phrases (models repeat them).
+ * no example phrases (models repeat them). The same for every task, so a bot's tasks share a prompt
+ * cache: the title travels in the first turn.
  */
-export const renderTaskSection = (title: string): string =>
+export const renderTaskSection = (): string =>
   [
     "## Right now",
-    `You are doing one piece of work for yourself: ${JSON.stringify(title)}. The message below opens with the recent messages of the conversation the work was started from, for context, followed by the brief: what to do. Your tools, files and memory are the same as always.`,
+    "You are doing one piece of work for yourself, named on the first line of the message below. The message then opens with the recent messages of the conversation the work was started from, for context, followed by the brief: what to do. Your tools, files and memory are the same as always.",
     "- Work on it until it is done, then give the result as your final answer. That answer is not posted to anyone: it comes back to you in the conversation the work was started from, and you report to the owner there. Make it complete: findings, answers, decisions, file paths.",
     "- Your final answer ends this work and stops anything still running. Run long commands (renders, builds, installs, test suites) in the foreground and wait for them to finish; never leave a command running in the background and never answer that you are waiting for something. Only give your final answer once everything has finished.",
     "- A message that opens with `[Update to this work]` brings feedback or changes from that conversation while you work: take it into account in the work in progress, changing course where it applies, without starting over unless it requires that.",
@@ -136,8 +138,8 @@ export const renderTaskSection = (title: string): string =>
     "- You cannot ask the owner anything from here, and starting or managing other parallel work is not available here. If you need the owner's input or a decision, finish with what you have and say in your result what you need from them.",
   ].join("\n")
 
-export const withTaskSection = (base: RenderedInstructions, title: string): RenderedInstructions => {
-  const text = `${base.text}\n\n${renderTaskSection(title)}`
+export const withTaskSection = (base: RenderedInstructions): RenderedInstructions => {
+  const text = `${base.text}\n\n${renderTaskSection()}`
   return { ...base, text, hash: hashText(text) }
 }
 
@@ -156,11 +158,14 @@ export interface ContextMessage {
  * before it started. Model-facing.
  */
 export const renderTaskTurn = (input: {
+  readonly title: string
   /** "your direct chat with the owner", `the group chat "…"`, `the routine run "…"`. */
   readonly where: string
   readonly messages: ReadonlyArray<ContextMessage>
   readonly brief: string
   readonly updates?: ReadonlyArray<string> | undefined
+  readonly restartNote?: string | undefined
+  readonly turnContext?: string | undefined
 }): string => {
   const lines = input.messages.slice(-TASK_CONTEXT_MESSAGES).map((m) => {
     const text = m.text.trim()
@@ -175,7 +180,7 @@ export const renderTaskTurn = (input: {
     budget -= size
     kept.unshift(lines[i]!)
   }
-  const parts: Array<string> = []
+  const parts: Array<string> = [`[The work: ${quoted(input.title)}]`]
   if (kept.length > 0) {
     parts.push(
       `[Recent messages of ${input.where}, where this work was started (oldest first, for context)]\n${kept.join("\n")}`,
@@ -183,6 +188,8 @@ export const renderTaskTurn = (input: {
   }
   parts.push(`[The brief]\n${input.brief.trim()}`)
   for (const update of input.updates ?? []) parts.push(renderTaskUpdate(update))
+  if (input.restartNote !== undefined) parts.push(input.restartNote)
+  if (input.turnContext !== undefined) parts.push(input.turnContext)
   return parts.join("\n\n")
 }
 
@@ -609,7 +616,12 @@ const makeBackgroundTasks = (options: BackgroundTasksOptions) =>
      * The task's first turn: the recent messages of its origin conversation (so the bot's brief can
      * stay short), the brief, and updates that arrived while it waited to start.
      */
-    const firstTurnText = (task: Task, updates: ReadonlyArray<string>) =>
+    const firstTurnText = (
+      task: Task,
+      updates: ReadonlyArray<string>,
+      turnContext: string,
+      restartNote: string | undefined,
+    ) =>
       Effect.gen(function* () {
         const found = yield* orDie(conversations.get(task.conversationId))
         const conversation = Option.getOrUndefined(found)
@@ -647,7 +659,15 @@ const makeBackgroundTasks = (options: BackgroundTasksOptions) =>
           }
           messages.push({ speaker, text })
         }
-        return renderTaskTurn({ where, messages, brief: task.brief, updates })
+        return renderTaskTurn({
+          title: task.title,
+          where,
+          messages,
+          brief: task.brief,
+          updates,
+          restartNote,
+          turnContext,
+        })
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -655,7 +675,19 @@ const makeBackgroundTasks = (options: BackgroundTasksOptions) =>
             : Effect.logWarning(
                 "BackgroundTasks: could not read the origin conversation; the brief goes alone",
                 cause,
-              ).pipe(Effect.as(renderTaskTurn({ where: "", messages: [], brief: task.brief, updates }))),
+              ).pipe(
+                Effect.as(
+                  renderTaskTurn({
+                    title: task.title,
+                    where: "",
+                    messages: [],
+                    brief: task.brief,
+                    updates,
+                    restartNote,
+                    turnContext,
+                  }),
+                ),
+              ),
         ),
       )
 
@@ -685,7 +717,8 @@ const makeBackgroundTasks = (options: BackgroundTasksOptions) =>
             taskId: task.id,
           }
           const binding = yield* issuer.issue(claims)
-          const instructions = withTaskSection(yield* renderer.render({ bot, placement: where }), task.title)
+          const instructions = withTaskSection(yield* renderer.render({ bot, placement: where }))
+          const turnContext = renderTurnContext(instructions.turnContext)
           const closed = yield* Deferred.make<string>()
           const ingest = yield* makeTaskIngest({
             task,
@@ -754,8 +787,8 @@ const makeBackgroundTasks = (options: BackgroundTasksOptions) =>
           let text = resumed
             ? TASK_RESUME_TEXT
             : live.restarted
-              ? `${yield* firstTurnText(task, live.pending.splice(0))}\n\n${TASK_RESTART_NOTE}`
-              : yield* firstTurnText(task, live.pending.splice(0))
+              ? yield* firstTurnText(task, live.pending.splice(0), turnContext, TASK_RESTART_NOTE)
+              : yield* firstTurnText(task, live.pending.splice(0), turnContext, undefined)
           type Ended =
             | { readonly kind: "terminal"; readonly terminal: TurnTerminal }
             | { readonly kind: "closed"; readonly reason: string }

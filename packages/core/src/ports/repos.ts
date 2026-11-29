@@ -129,6 +129,8 @@ export const BotSessionRecord = Schema.Struct({
   seen: Schema.optional(Schema.Record(Schema.String, EntryIdSchema)),
   /** The conversation of the session's latest turn (turn texts tag a change of conversation). */
   lastConversationId: Schema.optional(ConversationIdSchema),
+  /** `RenderedInstructions.turnContext.hash` this session last read; empty after a compaction. */
+  turnContextHash: Schema.optional(Schema.String),
   updatedAt: MillisSchema,
 })
 export type BotSessionRecord = typeof BotSessionRecord.Type

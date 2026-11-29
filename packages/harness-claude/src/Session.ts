@@ -50,6 +50,8 @@ export interface SessionDeps {
   readonly ensureDirectory: (path: string) => Promise<void>
   /** "process-group" (default on POSIX) or let the SDK spawn. */
   readonly spawn: "process-group" | "sdk"
+  /** Last `total_cost_usd` per native session, so a resume in this brain charges its first turn. */
+  readonly costBaselines?: Map<string, number> | undefined
   /** Records/removes the CLI pid in the `ProcessLedger` (D2.5). */
   readonly ledger?:
     | {
@@ -123,6 +125,7 @@ export const openClaudeSession = Effect.fn("ClaudeSession.open")(function* (
   const pipeline = new ClaudeEventPipeline({
     resumed,
     sessionId,
+    costBaseline: resumed ? deps.costBaselines?.get(sessionId) : undefined,
     hostNodeId: input.placement.hostNodeId,
     // Harness-initiated turns (Claude Code answering its own notifications); core maps them to its ids.
     newTurnId: () => `cli-${deps.newUuid()}`,
@@ -321,6 +324,8 @@ export const openClaudeSession = Effect.fn("ClaudeSession.open")(function* (
         const out = pipeline.message(frame)
         emit(out.events)
         settle(out.settled)
+        const total = pipeline.totalCost
+        if (total !== undefined) deps.costBaselines?.set(pipeline.nativeSessionId ?? sessionId, total)
       }),
     ),
     Effect.matchCauseEffect({

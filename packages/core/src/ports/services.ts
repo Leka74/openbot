@@ -779,7 +779,8 @@ export class InstructionRenderer extends Context.Service<
   InstructionRenderer,
   {
     /**
-     * base + bot instructions + team roster + memory index (≤ 4 KB) + `placement.promptAppend`.
+     * base + bot instructions + `placement.promptAppend` + Slack; team roster + groups + memory index
+     * (≤ 4 KB) as `turnContext`, which travels in the turn text.
      * The runner passes its `ResolvedPlacement`; `BotService.readContext` passes a preview built with
      * `planPlacement` + `describePlacement` + `workspacePathFor` (no tunnels are opened).
      */

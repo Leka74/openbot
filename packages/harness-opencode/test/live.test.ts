@@ -99,11 +99,10 @@ describe.skipIf(!LIVE)("OpenCode live (OPENBOT_LIVE_OPENCODE=1)", () => {
                   sections: {
                     base: "You are Live, an OpenBot test bot.",
                     persona: "Answer in one short sentence.",
-                    team: "",
-                    memoryIndex: "",
                     placement: "",
                   },
                   hash: "live",
+                  turnContext: { team: "", memoryIndex: "", text: "", hash: "c" },
                 },
                 mcp: [{ name: "openbot", url: mcp.url, headers: { authorization: "Bearer live-token" } }],
                 model: TURN ? process.env.OPENBOT_LIVE_OPENCODE_MODEL : undefined,

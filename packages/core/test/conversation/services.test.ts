@@ -36,6 +36,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 describe("BotService", () => {
@@ -107,7 +108,7 @@ describe("BotService", () => {
         const quiet = yield* bots.create({ name: "Quiet", harness: { kind: "fake" }, clientNonce: "n-quiet" })
         yield* settled(testing.directConversationId)
         return {
-          inputs: (yield* (yield* TestDriver).turns).map((h) => h.input.text),
+          inputs: (yield* (yield* TestDriver).turns).map((h) => withoutTurnContext(h.input.text)),
           turns: yield* turnsOf(testing.directConversationId),
           entries: yield* transcript(testing.directConversationId),
           quietTurns: yield* turnsOf(quiet.directConversationId),
@@ -483,7 +484,7 @@ describe("Orchestrator extras", () => {
       }),
       appLayer(),
     )
-    expect(out.handles.map((h) => h.input.text)).toEqual(["Answer: blue"])
+    expect(out.handles.map((h) => withoutTurnContext(h.input.text))).toEqual(["Answer: blue"])
     expect(out.turns[0]!.trigger).toBe("user")
   })
 

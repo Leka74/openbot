@@ -46,11 +46,10 @@ const instructions: RenderedInstructions = {
   sections: {
     base: "You are Scout, an OpenBot.",
     persona: "Be nice.",
-    team: "",
-    memoryIndex: "",
     placement: "Your tools run here.",
   },
   hash: "h1",
+  turnContext: { team: "", memoryIndex: "", text: "", hash: "c" },
 }
 
 const binding = (token: string): McpBinding => ({

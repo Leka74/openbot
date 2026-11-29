@@ -64,6 +64,7 @@ import {
 import { MemoryStore, SkillStore } from "../../ports/stores.ts"
 import { ConversationStore, ConversationStoreLive } from "./internal/ConversationStore.ts"
 import { compact, findBotByRef, nameKey, orDie, required } from "./internal/util.ts"
+import { renderTurnContext } from "./InstructionRenderer.ts"
 
 export const MAX_BOT_NAME_LENGTH = 64
 export const MAX_SECTION_NAME_LENGTH = 64
@@ -588,7 +589,7 @@ export const BotServiceLive: Layer.Layer<
         const botMemory = yield* memory.get(botId)
         const placement = yield* previewPlacement(bot)
         const rendered = yield* renderer.render({ bot, placement })
-        return { instructions: rendered.text, memory: botMemory }
+        return { instructions: `${rendered.text}\n\n${renderTurnContext(rendered.turnContext)}`, memory: botMemory }
       }),
       newSession: (botId) => Effect.andThen(getBot(botId), orchestrator.newSession({ botId })),
       compact: (botId) => Effect.andThen(getBot(botId), orchestrator.compact({ botId })),

@@ -5,8 +5,8 @@
  *   group, routine runs, bot-to-bot DMs): opened lazily on the first turn (placement → MCP binding →
  *   instructions → `driver.openSession`, resuming the bot's stored native session when the driver
  *   can), reopened when the bot's harness settings or rendered instructions change, dropped on
- *   `SessionClosed`, compacted after 10 idle minutes when its context is large (setting
- *   `compactIdleBots`), and closed after 15 idle minutes (the runner is then evicted).
+ *   `SessionClosed`, compacted after 50 idle minutes when its context is large (setting
+ *   `compactIdleBots`), and closed after 55 idle minutes (the runner is then evicted).
  * - Every turn belongs to exactly ONE conversation (its delivery's): its replies, tool calls, cards
  *   and activity land there, and its text says where it comes from (origin tags, see
  *   `renderTurnText`).
@@ -39,6 +39,7 @@ import type {
   DecisionId,
   EntryId,
   HarnessCapabilities,
+  HarnessEvent,
   HarnessRequest,
   HarnessRequestResolution,
   RuntimeRequest,
@@ -52,6 +53,7 @@ import type {
   HarnessDriver,
   HarnessRegistryShape,
   HarnessSession,
+  RenderedInstructions,
   TurnAttachment,
   TurnInput,
 } from "../../ports/Harness.ts"
@@ -102,16 +104,21 @@ import {
   updateSessionRow,
 } from "./TurnIngest.ts"
 import { inBotProfile } from "../profiles/lookup.ts"
+import { renderTurnContext } from "./InstructionRenderer.ts"
 
 type Service<T extends { readonly Service: unknown }> = T["Service"]
 
 export interface RunnerOptions {
-  /** Close the session and evict the runner after this much idle time (architecture: 15 min). */
+  /**
+   * Close the session and evict the runner after this much idle time (architecture: 55 min). The
+   * prompt caches stay warm for about an hour, so a session resumed before then still reads cached.
+   */
   readonly idleTimeout: Duration.Input
   /**
-   * Idle this long with at least `idleCompactMinTokens` of context: compact while the prompt cache
-   * is still warm (setting `compactIdleBots`), so the next turn does not re-read the whole history
-   * uncached. Before `idleTimeout`, which closes the session.
+   * Idle this long with at least `idleCompactMinTokens` of context: compact just before the prompt
+   * cache (1 h) expires (setting `compactIdleBots`), so a turn after that re-reads a summary instead
+   * of the whole history uncached. Earlier compaction only throws away a warm cache. Before
+   * `idleTimeout`, which closes the session.
    */
   readonly idleCompactAfter: Duration.Input
   readonly idleCompactMinTokens: number
@@ -122,8 +129,8 @@ export interface RunnerOptions {
 }
 
 export const DEFAULT_RUNNER_OPTIONS: RunnerOptions = {
-  idleTimeout: Duration.minutes(15),
-  idleCompactAfter: Duration.minutes(10),
+  idleTimeout: Duration.minutes(55),
+  idleCompactAfter: Duration.minutes(50),
   idleCompactMinTokens: 100_000,
   interruptGrace: Duration.seconds(10),
   maxOpenFailures: 3,
@@ -275,10 +282,19 @@ interface OpenSession {
   readonly scope: Scope.Closeable
   readonly placement: ResolvedPlacement
   readonly instructionsHash: string
+  readonly turnContext: RenderedInstructions["turnContext"]
   readonly signature: string
   readonly ingest: SessionIngest
   readonly closed: Deferred.Deferred<string>
 }
+
+interface ReadySession {
+  readonly open: OpenSession
+  readonly turnContext: RenderedInstructions["turnContext"]
+}
+
+const isCompactionNotice = (event: HarnessEvent): boolean =>
+  event._tag === "ItemUpserted" && event.item._tag === "Notice" && event.item.code === "compacted"
 
 /** The owner's `/skill` command (D5.5) and the instruction the turn text carries for it. */
 type RenderedSkillCommand = SkillCommand & { readonly instruction: string }
@@ -370,6 +386,7 @@ const quoted = (title: string) => `"${title.replace(/["\r\n]+/g, " ").trim()}"`
 export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner> =>
   Effect.gen(function* () {
     const lock = yield* Semaphore.make(1)
+    const recordLock = yield* Semaphore.make(1)
     const signal = yield* Queue.unbounded<void>()
     const state = {
       closed: false,
@@ -392,6 +409,8 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
       requeued: new Set<string>(),
       /** Told to the next turn: the previous one ended early, so its reply may not have been posted. */
       carryNote: undefined as string | undefined,
+      /** The turn context the session has read (undefined: see the record; "": none since a compaction). */
+      turnContextHash: undefined as string | undefined,
     }
     const locked = <A, E, R>(effect: Effect.Effect<A, E, R>) => lock.withPermits(1)(effect)
 
@@ -437,15 +456,18 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           ...record,
           seen: Object.keys(seen).length === 0 ? undefined : seen,
           lastConversationId: state.lastConversationId ?? record.lastConversationId,
+          turnContextHash: state.turnContextHash ?? record.turnContextHash,
         })
         if (JSON.stringify(next) === JSON.stringify(record)) return
         yield* orDie(deps.bots.setSession({ ...next, updatedAt: yield* Clock.currentTimeMillis }))
       })
 
-    const persistCursors = Effect.gen(function* () {
-      const record = yield* sessionRecord
-      if (Option.isSome(record)) yield* syncRecord(record.value)
-    })
+    const persistCursors = recordLock.withPermits(1)(
+      Effect.gen(function* () {
+        const record = yield* sessionRecord
+        if (Option.isSome(record)) yield* syncRecord(record.value)
+      }),
+    )
 
     const seenOf = (conversationId: ConversationId) =>
       Effect.gen(function* () {
@@ -461,11 +483,27 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
       return Option.isSome(record) ? record.value.lastConversationId : undefined
     })
 
+    const turnContextSeen = Effect.gen(function* () {
+      if (state.turnContextHash !== undefined) return state.turnContextHash
+      const record = yield* sessionRecord
+      return Option.isSome(record) ? record.value.turnContextHash : undefined
+    })
+
+    const forgetTurnContext = Effect.suspend(() => {
+      state.turnContextHash = ""
+      return persistCursors
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning(`BotRunner ${botId}: could not mark the turn context unread`, cause),
+      ),
+    )
+
     /** Forgets the session's cursors (New session / resume failure: the new session saw nothing). */
     const forgetCursors = () => {
       state.seen.clear()
       state.shown.clear()
       state.lastConversationId = undefined
+      state.turnContextHash = undefined
     }
 
     const markShown = (conversationId: ConversationId, entryId: EntryId | undefined) => {
@@ -606,7 +644,11 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
               ),
             )
           yield* Effect.forkIn(
-            Stream.runForEach(session.events, ingest.handle).pipe(
+            Stream.runForEach(session.events, (event) =>
+              isCompactionNotice(event)
+                ? Effect.andThen(forgetTurnContext, ingest.handle(event))
+                : ingest.handle(event),
+            ).pipe(
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError("BotRunner: event stream failed", cause),
               ),
@@ -621,6 +663,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
             scope,
             placement,
             instructionsHash: instructions.hash,
+            turnContext: instructions.turnContext,
             signature: config.signature,
             ingest,
             closed,
@@ -679,7 +722,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         return open
       })
 
-    const ensureSession = (bot: Bot, noticeIn: ConversationId): Effect.Effect<OpenSession, TurnFailure> =>
+    const ensureSession = (bot: Bot, noticeIn: ConversationId): Effect.Effect<ReadySession, TurnFailure> =>
       Effect.gen(function* () {
         const driver = yield* deps.registry
           .get(bot.harness.kind, bot.harness.profileId)
@@ -691,11 +734,13 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           const closed = yield* Deferred.isDone(current.closed)
           if (!closed && current.driver === driver && current.signature === config.signature) {
             const instructions = yield* deps.renderer.render({ bot, placement: current.placement })
-            if (instructions.hash === current.instructionsHash) return current
+            if (instructions.hash === current.instructionsHash)
+              return { open: current, turnContext: instructions.turnContext }
           }
           yield* dropSession(closed ? "closed" : "reconfigured")
         }
-        return yield* openSession(bot, driver, config, noticeIn)
+        const open = yield* openSession(bot, driver, config, noticeIn)
+        return { open, turnContext: open.turnContext }
       })
 
     // ------------------------------------------------------------------ turn text
@@ -966,7 +1011,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           const { code, message, retryable } = opened.failure
           return { _tag: "failed", code, message: `Couldn't start ${bot.harness.kind}: ${message}`, retryable }
         }
-        const open = opened.success
+        const { open, turnContext } = opened.success
         if (active.interruptRequested) return { _tag: "interrupted" }
 
         const rendered = yield* renderTurnText(bot, conversation.success, active.deliveries)
@@ -976,8 +1021,12 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         ])
         if (active.interruptRequested) return { _tag: "interrupted" }
         const note = state.carryNote
-        const text = [note, rendered.text, files.line].filter((part) => part !== undefined && part !== "").join("\n")
         const command = rendered.command
+        const contextUnread = command === undefined && (yield* turnContextSeen) !== turnContext.hash
+        const contextBlock = contextUnread ? `\n${renderTurnContext(turnContext)}` : undefined
+        const text = [note, rendered.text, files.line, contextBlock]
+          .filter((part) => part !== undefined && part !== "")
+          .join("\n")
         const input: TurnInput = {
           turnId: active.turnId,
           conversationId,
@@ -1017,10 +1066,13 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         yield* markUserMessages(active.deliveries, "delivered")
         // The session now knows this conversation up to here (group cursor) and that it is in it.
         state.lastConversationId = conversationId
+        if (contextUnread) state.turnContextHash = turnContext.hash
         if (rendered.lastSeen !== undefined) state.seen.set(conversationId, rendered.lastSeen)
         yield* persistCursors
 
-        return yield* awaitTerminal(terminal, open.closed, open.driver.displayName)
+        const outcome = yield* awaitTerminal(terminal, open.closed, open.driver.displayName)
+        if (contextUnread && outcome._tag !== "completed") yield* forgetTurnContext
+        return outcome
       })
 
     /** The turn's terminal event, or the session closing under it. */
@@ -1794,19 +1846,23 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           )
         }
         // Forget the deleted conversation's cursor in the stored record too.
-        const record = yield* sessionRecord
-        if (Option.isSome(record) && record.value.seen?.[conversationId] !== undefined) {
-          const { [conversationId]: _drop, ...rest } = record.value.seen
-          yield* orDie(
-            deps.bots.setSession(
-              compact({
-                ...record.value,
-                seen: Object.keys(rest).length === 0 ? undefined : rest,
-                updatedAt: yield* Clock.currentTimeMillis,
-              }),
-            ),
-          )
-        }
+        yield* recordLock.withPermits(1)(
+          Effect.gen(function* () {
+            const record = yield* sessionRecord
+            if (Option.isSome(record) && record.value.seen?.[conversationId] !== undefined) {
+              const { [conversationId]: _drop, ...rest } = record.value.seen
+              yield* orDie(
+                deps.bots.setSession(
+                  compact({
+                    ...record.value,
+                    seen: Object.keys(rest).length === 0 ? undefined : rest,
+                    updatedAt: yield* Clock.currentTimeMillis,
+                  }),
+                ),
+              )
+            }
+          }),
+        )
       })
 
     const stop = (reason: string) =>
@@ -1914,12 +1970,13 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         const bot = yield* Effect.flatMap(orDie(deps.bots.get(botId)), (b) =>
           Option.isSome(b) ? Effect.succeed(b.value) : Effect.fail(new NotFound({ entity: "bot", id: botId })),
         )
-        const open = yield* ensureSession(bot, bot.directConversationId).pipe(
+        const { open } = yield* ensureSession(bot, bot.directConversationId).pipe(
           Effect.mapError((e) => new HarnessUnavailable({ harness: bot.harness.kind, message: e.message })),
         )
         yield* open.session.compact.pipe(
           Effect.mapError((e) => new HarnessUnavailable({ harness: bot.harness.kind, message: e.message })),
         )
+        yield* forgetTurnContext
         const usage: ContextUsage | undefined = yield* open.session.contextUsage
         if (usage !== undefined) {
           yield* updateSessionRow(deps.store, bot.directConversationId, botId, (_row, now) => ({
