@@ -13,7 +13,7 @@ describe.skipIf(!hasChromium)("web app against the dev mock", () => {
   let mock: RunningMock
   let browser: Browser
   beforeAll(async () => {
-    mock = await startMock(0, ["--fast"])
+    mock = await startMock(["--fast"])
     browser = await chromium.launch({ executablePath: chromiumPath })
   }, 30_000)
   afterAll(async () => {
@@ -120,7 +120,7 @@ describe.skipIf(!hasChromium)("web app against the dev mock", () => {
   }, 60_000)
 
   test("first run shows onboarding", async () => {
-    const empty = await startMock(0, ["--empty"])
+    const empty = await startMock(["--empty"])
     try {
       const context = await browser.newContext({
         viewport: { width: 1440, height: 900 },

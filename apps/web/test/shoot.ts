@@ -19,10 +19,9 @@ export interface RunningMock {
   readonly stop: () => Promise<void>
 }
 
-/** Starts the mock server as a child process (cwd apps/web so its bunfig loads Tailwind). */
-export const startMock = async (port = 0, extra: ReadonlyArray<string> = []): Promise<RunningMock> => {
-  const p = port || 43000 + Math.floor(Math.random() * 2000)
-  const child = Bun.spawn([process.execPath, mockEntry, "--port", String(p), ...extra], {
+/** Starts the mock server as a child process (cwd apps/web so its bunfig loads Tailwind) on a port the OS picks. */
+export const startMock = async (extra: ReadonlyArray<string> = []): Promise<RunningMock> => {
+  const child = Bun.spawn([process.execPath, mockEntry, "--port", "0", ...extra], {
     cwd: webDir,
     stdout: "pipe",
     stderr: "inherit",
