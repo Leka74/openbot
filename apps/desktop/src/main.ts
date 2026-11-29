@@ -12,7 +12,7 @@
  * - Closing the window keeps the app running (tray on Linux and Windows, dock on macOS) so
  *   notifications keep arriving; Quit ends it.
  * - The page is the web app itself (always the brain's current version); links to other sites open
- *   in the browser.
+ *   in the browser. A right-click shows a menu to copy or save an image, copy a link, or edit text.
  * - The app itself updates from the brain (update.ts): checked at start, every few hours and on
  *   wake; a new build downloads in the background and the web app offers "Restart to update".
  * - Quick send (quickSend.ts): ⌥⌘O / Ctrl+Alt+O, `openbot://send?…` links and `--quick-send` open a
@@ -21,6 +21,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
@@ -34,6 +35,7 @@ import {
 } from "electron"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { contextMenuTemplate } from "./contextMenu.ts"
 import { permits } from "./permissions.ts"
 import { makeQuickSend, prefillOfLink } from "./quickSend.ts"
 import { makeUpdater, type UpdateState } from "./update.ts"
@@ -237,6 +239,23 @@ const limitPermissions = () => {
   )
 }
 
+/** Right-click menus (contextMenu.ts) in every window: the main one, quick send and opened pages. */
+const addContextMenu = (contents: Electron.WebContents) => {
+  contents.on("context-menu", (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      copyImageAt: (x, y) => contents.copyImageAt(x, y),
+      saveImage: (url) => contents.downloadURL(url),
+      copyText: (text) => clipboard.writeText(text),
+      openExternal: (url) => void shell.openExternal(url),
+      replaceMisspelling: (word) => contents.replaceMisspelling(word),
+      addToDictionary: (word) => contents.session.addWordToSpellCheckerDictionary(word),
+    })
+    if (template.length === 0) return
+    const window = BrowserWindow.fromWebContents(contents)
+    Menu.buildFromTemplate(template).popup(window === null ? {} : { window })
+  })
+}
+
 const createTray = () => {
   if (isMac) return
   const image = nativeImage.createFromPath(join(appDir, "tray.png"))
@@ -356,6 +375,7 @@ app.on("open-url", (event, url) => {
   if (!handleArgs([url])) show()
 })
 app.on("activate", show)
+app.on("web-contents-created", (_event, contents) => addContextMenu(contents))
 app.on("will-quit", () => globalShortcut.unregisterAll())
 app.on("before-quit", () => {
   quitting = true
