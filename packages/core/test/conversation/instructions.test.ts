@@ -5,7 +5,14 @@ import { LOCAL_NODE_ID } from "@openbot/contracts"
 import type { PlacementSummary, Toolset } from "../../src/ports/Placement.ts"
 import { Effect } from "effect"
 import { ConversationService, InstructionRenderer } from "../../src/ports/index.ts"
-import { assembleInstructions, renderBase, renderGroups } from "../../src/services/conversation/InstructionRenderer.ts"
+import {
+  assembleInstructions,
+  renderBase,
+  renderGroups,
+  renderTurnContext,
+  TURN_CONTEXT_END,
+  TURN_CONTEXT_TAG,
+} from "../../src/services/conversation/InstructionRenderer.ts"
 import { botId, conversationId, makeBot, makeGroupConversation, runTest } from "../../src/testing/index.ts"
 import { appLayer, createBot } from "./helpers.ts"
 
@@ -93,13 +100,45 @@ describe("InstructionRenderer: groups", () => {
       memoryIndex: "",
       placement: "",
     }
-    expect(assembleInstructions(sections).text).not.toContain("## Your groups")
-    const text = assembleInstructions({ ...sections, groups: renderGroups(lead, [group], team) }).text
-    expect(text).toContain('## Your groups\n- "improve video render speed" (id cnv_render)')
+    expect(assembleInstructions(sections).turnContext.text).not.toContain("## Your groups")
+    const rendered = assembleInstructions({ ...sections, groups: renderGroups(lead, [group], team) })
+    expect(rendered.turnContext.text).toContain('## Your groups\n- "improve video render speed" (id cnv_render)')
+    const text = rendered.text
     expect(text).toContain(
       'Work that belongs to one of your groups (under "Your groups") is coordinated in that group, wherever the request reaches you',
     )
     expect(text).toContain("For anything none of your groups is about, `message_bot`")
+  })
+
+  test("team, groups and memory change only the turn context, never the system text", () => {
+    const sections = {
+      base: renderBase(lead, placement(["bot"])),
+      persona: "Ship it.",
+      team: "- @Bob — claude",
+      memoryIndex: "- [Likes tea](tea.md)",
+      placement: "",
+    }
+    const before = assembleInstructions(sections)
+    const after = assembleInstructions({
+      ...sections,
+      team: "- @Bob — claude\n- @Cleo — codex",
+      groups: renderGroups(lead, [group], team),
+      memoryIndex: "- [Likes tea](tea.md)\n- [Ships on Fridays](fridays.md)",
+    })
+    expect(after.text).toBe(before.text)
+    expect(after.hash).toBe(before.hash)
+    expect(after.turnContext.hash).not.toBe(before.turnContext.hash)
+    expect(before.text).not.toContain("Likes tea")
+    expect(before.text).toContain("## Your instructions\nShip it.")
+    expect(after.turnContext.text).toBe(
+      [
+        "## Your team\n- @Bob — claude\n- @Cleo — codex",
+        `## Your groups\n${renderGroups(lead, [group], team)}`,
+        "## Your memory (MEMORY.md)\n- [Likes tea](tea.md)\n- [Ships on Fridays](fridays.md)",
+      ].join("\n\n"),
+    )
+    expect(renderTurnContext(after.turnContext)).toStartWith(`${TURN_CONTEXT_TAG}\n## Your team`)
+    expect(renderTurnContext(after.turnContext)).toEndWith(`\n${TURN_CONTEXT_END}`)
   })
 
   test("the rendered instructions list the bot's live groups", async () => {
@@ -112,7 +151,8 @@ describe("InstructionRenderer: groups", () => {
           memberBotIds: [ada.id, bob.id],
           leadBotId: ada.id,
         })
-        return (yield* (yield* InstructionRenderer).render({ bot: ada, placement: placement(["bot"]) })).text
+        return (yield* (yield* InstructionRenderer).render({ bot: ada, placement: placement(["bot"]) })).turnContext
+          .text
       }),
       appLayer(),
     )

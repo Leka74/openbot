@@ -29,8 +29,9 @@ export const placement: ResolvedPlacement = {
 
 export const instructions: RenderedInstructions = {
   text: "You are Scout, a helpful bot.",
-  sections: { base: "", persona: "You are Scout, a helpful bot.", team: "", memoryIndex: "", placement: "" },
+  sections: { base: "", persona: "You are Scout, a helpful bot.", placement: "" },
   hash: "hash-1",
+  turnContext: { team: "", memoryIndex: "", text: "", hash: "c" },
 }
 
 export const openInput = (

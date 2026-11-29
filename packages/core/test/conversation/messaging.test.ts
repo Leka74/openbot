@@ -27,6 +27,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 const toolFor = (bot: { readonly id: string }, conversation: ConversationId, callId?: string): ToolContext => ({
@@ -91,7 +92,9 @@ describe("message_bot (D5.2)", () => {
     })
     expect(out.bobTurns.map((t) => [t.trigger, t.status])).toEqual([["bot", "completed"]])
     const bobTurn = out.handles.find((h) => h.bot.id === out.bob.id)!
-    expect(bobTurn.input.text).toBe(`${BOT_DM_HINT}\n[Direct message from @Ada]: Can you check the build?`)
+    expect(withoutTurnContext(bobTurn.input.text)).toBe(
+      `${BOT_DM_HINT}\n[Direct message from @Ada]: Can you check the build?`,
+    )
     // Bob's reply stays in Bob's DM.
     expect(messagesOf(out.bobEntries).at(-1)?.text).toBe("Reply from Bob")
     expect(messagesOf(out.adaEntries).some((m) => m.text === "Reply from Bob")).toBe(false)
@@ -116,7 +119,7 @@ describe("message_bot (D5.2)", () => {
     )
     expect(out.after).toHaveLength(1)
     expect(out.handles).toHaveLength(1)
-    expect(out.handles[0]!.input.text).toBe(
+    expect(withoutTurnContext(out.handles[0]!.input.text)).toBe(
       `${BOT_DM_HINT}\n[Direct message from @Ada]: FYI: the report is in the shared folder.`,
     )
   })
@@ -131,7 +134,7 @@ describe("message_bot (D5.2)", () => {
         const release = yield* Deferred.make<void>()
         yield* driver.setBehavior(bob.id, (turn) =>
           Effect.gen(function* () {
-            if (turn.input.text === "Long task") yield* Deferred.await(release)
+            if (withoutTurnContext(turn.input.text) === "Long task") yield* Deferred.await(release)
             yield* turn.complete()
           }),
         )
@@ -158,7 +161,9 @@ describe("message_bot (D5.2)", () => {
     )
     expect(out.whileBusy).toBe(1)
     expect(out.handles).toHaveLength(2)
-    expect(out.handles[1]!.input.text).toBe(`${BOT_DM_HINT}\n[Direct message from @Ada]: Done with mine.`)
+    expect(withoutTurnContext(out.handles[1]!.input.text)).toBe(
+      `${BOT_DM_HINT}\n[Direct message from @Ada]: Done with mine.`,
+    )
   })
 
   test("bot ping-pong through message_bot stops after 8 hops with a model-readable refusal", async () => {
@@ -335,7 +340,7 @@ describe("post_to_group and handoff_task", () => {
       entryId: out.posted.entryId,
     })
     expect(out.turns.map((t) => t.botId)).toEqual([out.bob.id])
-    expect(out.handles[0]!.input.text).toContain("[@Ada]: @Bob please review the draft")
+    expect(withoutTurnContext(out.handles[0]!.input.text)).toContain("[@Ada]: @Bob please review the draft")
     expect(out.notInGroup._tag).toBe("InvalidInput")
     expect(out.notAGroup._tag).toBe("InvalidInput")
   })
@@ -432,14 +437,14 @@ describe("post_to_group and handoff_task", () => {
     expect(groupTurnBots.filter((id) => id === out.codex.id)).toHaveLength(1)
     const claudeTurn = out.handles.find((h) => h.bot.id === out.claude.id)!
     expect(claudeTurn.conversationId).toBe(out.group.id)
-    expect(claudeTurn.input.text).toStartWith(
+    expect(withoutTurnContext(claudeTurn.input.text)).toStartWith(
       '[Group chat "secret project" · members: @Lead, @Claude Engineer (you), @Codex · your reply is posted here; @mention a teammate',
     )
-    expect(claudeTurn.input.text).toContain(
+    expect(withoutTurnContext(claudeTurn.input.text)).toContain(
       "[@Lead]: @Claude Engineer please build the tick parser; Codex owns the tests",
     )
     const codexTurn = out.handles.find((h) => h.bot.id === out.codex.id)!
-    expect(codexTurn.input.text).toContain("[@Lead]: @Codex Task handed off to you:")
+    expect(withoutTurnContext(codexTurn.input.text)).toContain("[@Lead]: @Codex Task handed off to you:")
     expect(messagesOf(out.chiefDm).find((m) => m.toBotId === out.chief.id)?.text).toBe("FYI: started")
   })
 
@@ -546,7 +551,7 @@ describe("post_to_group and handoff_task", () => {
       }),
       appLayer(),
     )
-    expect(out.handles[0]!.input.text).toBe(
+    expect(withoutTurnContext(out.handles[0]!.input.text)).toBe(
       `${BOT_DM_HINT}\n` +
         "[Direct message from @Ada]: Task handed off to you:\nWrite the release notes\n\nContext:\nVersion 1.2, see CHANGELOG.md",
     )

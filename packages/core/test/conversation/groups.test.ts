@@ -16,6 +16,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 // ============================================================================ pure routing rules
@@ -143,15 +144,15 @@ describe("group routing (D5.1)", () => {
 
     // Group catch-up (§4.3.2): Cy's first turn sees the earlier owner message and Bob's reply.
     const cyFirst = out.handles.find((h) => h.bot.id === cy.id)!
-    expect(cyFirst.input.text).toContain("[@owner]: hello team")
-    expect(cyFirst.input.text).toContain("[@Bob]: Reply from Bob")
-    expect(cyFirst.input.text).toContain("[@owner]: @Cy what do you think?")
+    expect(withoutTurnContext(cyFirst.input.text)).toContain("[@owner]: hello team")
+    expect(withoutTurnContext(cyFirst.input.text)).toContain("[@Bob]: Reply from Bob")
+    expect(withoutTurnContext(cyFirst.input.text)).toContain("[@owner]: @Cy what do you think?")
     // Bob's second turn only sees what happened since its first one, never its own replies.
     const bobTurns = out.handles.filter((h) => h.bot.id === bob.id)
-    expect(bobTurns[1]!.input.text).not.toContain("hello team")
-    expect(bobTurns[1]!.input.text).not.toContain("Reply from Bob")
-    expect(bobTurns[1]!.input.text).toContain("[@Cy]: Reply from Cy")
-    expect(bobTurns[1]!.input.text).toContain("[@owner]: @everyone status?")
+    expect(withoutTurnContext(bobTurns[1]!.input.text)).not.toContain("hello team")
+    expect(withoutTurnContext(bobTurns[1]!.input.text)).not.toContain("Reply from Bob")
+    expect(withoutTurnContext(bobTurns[1]!.input.text)).toContain("[@Cy]: Reply from Cy")
+    expect(withoutTurnContext(bobTurns[1]!.input.text)).toContain("[@owner]: @everyone status?")
   })
 
   test("a bot reply that mentions another member wakes it; chains stop at the hop limit", async () => {

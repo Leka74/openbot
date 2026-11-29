@@ -232,6 +232,7 @@ export const persistBotSession = (
           instructionsHash: input.instructionsHash,
           seen: same?.seen,
           lastConversationId: same?.lastConversationId,
+          turnContextHash: same?.nativeSessionId === input.nativeSessionId ? same.turnContextHash : undefined,
           updatedAt: now,
         }),
       ),

@@ -5,8 +5,18 @@ import type { ConversationId, SkillName } from "@openbot/contracts"
 import { Effect, Layer } from "effect"
 import { ConversationService, SkillService, userActor } from "../../src/ports/index.ts"
 import { SkillServiceLive } from "../../src/services/automation/index.ts"
+import { TURN_CONTEXT_TAG } from "../../src/services/conversation/InstructionRenderer.ts"
 import { runTest, SkillDirectoryFake } from "../../src/testing/index.ts"
-import { appLayer, createBot, messagesOf, send, settled, TestDriver, transcript } from "./helpers.ts"
+import {
+  appLayer,
+  createBot,
+  messagesOf,
+  send,
+  settled,
+  TestDriver,
+  transcript,
+  withoutTurnContext,
+} from "./helpers.ts"
 
 const layer = () =>
   SkillServiceLive.pipe(
@@ -47,7 +57,9 @@ describe("/skill commands (D5.5)", () => {
     expect(out.inputs[0]!.text).toContain("1. Collect")
     // a harness with its own skill commands gets the name and the request alone
     expect(out.inputs[0]!.skillCommand).toEqual({ name: "weekly-report", args: "for the platform team" })
-    expect(out.inputs[1]!.text).toBe("/not-a-skill for the platform team")
+    expect(out.inputs[0]!.text).not.toContain(TURN_CONTEXT_TAG)
+    expect(withoutTurnContext(out.inputs[1]!.text)).toBe("/not-a-skill for the platform team")
+    expect(out.inputs[1]!.text).toContain(TURN_CONTEXT_TAG)
     expect(out.inputs[1]!.skillCommand).toBeUndefined()
     expect(out.shown).toEqual(["/weekly-report for the platform team", "/not-a-skill for the platform team"])
   })

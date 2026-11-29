@@ -18,6 +18,7 @@ import {
   TestDriver,
   transcript,
   turnsOf,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 describe("DM turn end to end", () => {
@@ -175,7 +176,7 @@ describe("routine runs", () => {
           },
         })
         yield* driver.setBehavior(bot.id, (turn) =>
-          turn.input.text.includes("Quiet check")
+          withoutTurnContext(turn.input.text).includes("Quiet check")
             ? turn
                 .say(`${turn.turnId}/a`, "Checking the inbox.")
                 .pipe(
@@ -344,7 +345,7 @@ describe("a signed-out harness", () => {
         return {
           failure: (yield* turnsOf(ada.directConversationId)).find((t) => t.status === "failed")?.failure,
           errors: (yield* (yield* NotifierFake).sent).filter((n) => n.kind === "error"),
-          inputs: (yield* driver.turns).map((t) => t.input.text),
+          inputs: (yield* driver.turns).map((t) => withoutTurnContext(t.input.text)),
         }
       }),
       appLayer(),
@@ -395,13 +396,13 @@ describe("queue vs steer", () => {
     expect(out.first.disposition).toBe("started")
     expect(out.steered.disposition).toBe("steered")
     expect(out.steered.turnIds).toEqual(out.first.turnIds)
-    expect(out.steers.map((s) => s.input.text.split("\n\n(Sent while")[0])).toEqual(["also this"])
-    expect(out.steers[0]!.input.text).toContain("start_task")
+    expect(out.steers.map((s) => withoutTurnContext(s.input.text).split("\n\n(Sent while")[0])).toEqual(["also this"])
+    expect(withoutTurnContext(out.steers[0]!.input.text)).toContain("start_task")
     expect(out.queued.disposition).toBe("queued")
     expect(out.queuedTurn?.status).toBe("queued")
     // Two turns ran, in order; the queued one got its own turn and input.
     expect(out.turns.map((t) => t.status)).toEqual(["completed", "completed"])
-    expect(out.handles.map((h) => h.input.text)).toEqual(["start", "later"])
+    expect(out.handles.map((h) => withoutTurnContext(h.input.text))).toEqual(["start", "later"])
     // The steered message was marked delivered.
     const steeredEntry = messagesOf(out.entries).find((m) => m.text === "also this")
     expect(steeredEntry?.delivery).toBe("delivered")
@@ -430,7 +431,7 @@ describe("queue vs steer", () => {
     expect(out.second.disposition).toBe("queued")
     expect(out.third.disposition).toBe("queued")
     expect(out.steers).toHaveLength(0)
-    expect(out.handles.map((h) => h.input.text)).toEqual(["one", "two", "three"])
+    expect(out.handles.map((h) => withoutTurnContext(h.input.text))).toEqual(["one", "two", "three"])
   })
 })
 
@@ -549,22 +550,22 @@ describe("idle compaction", () => {
       }),
     )
 
-  test("a large context is compacted once after 10 idle minutes, before the session closes", async () => {
-    const early = await idleFor(9, { minTokens: 1_000 })
+  test("a large context is compacted once after 50 idle minutes, before the session closes", async () => {
+    const early = await idleFor(49, { minTokens: 1_000 })
     expect(early.compactions).toBe(0)
-    const out = await idleFor(11, { minTokens: 1_000 })
+    const out = await idleFor(51, { minTokens: 1_000 })
     expect(out.compactions).toBe(1)
     expect(eventsOf(out.entries).filter((e) => e.type === "session-changed" && e.action === "compacted")).toHaveLength(
       1,
     )
     expect(out.conv.sessions?.[0]?.contextUsage?.usedTokens).toBe(500)
-    const later = await idleFor(20, { minTokens: 1_000 })
+    const later = await idleFor(70, { minTokens: 1_000 })
     expect(later.compactions).toBe(1)
   })
 
   test("a small context, or the setting off, is left alone", async () => {
-    expect((await idleFor(11, { minTokens: 5_000 })).compactions).toBe(0)
-    expect((await idleFor(11, { minTokens: 1_000, enabled: false })).compactions).toBe(0)
+    expect((await idleFor(51, { minTokens: 5_000 })).compactions).toBe(0)
+    expect((await idleFor(51, { minTokens: 1_000, enabled: false })).compactions).toBe(0)
   })
 })
 

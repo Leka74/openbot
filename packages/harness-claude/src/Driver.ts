@@ -120,6 +120,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
         await mkdir(path, { recursive: true })
       })
     const models = yield* Ref.make<ReadonlyArray<ModelInfo> | undefined>(undefined)
+    const costBaselines = new Map<string, number>()
 
     const probeOnce = runProbe({
       query,
@@ -189,6 +190,7 @@ export const makeClaudeDriver = (config: ClaudeHarnessConfig, deps: DriverDeps):
           ensureDirectory,
           spawn: config.spawn ?? "process-group",
           ledger: deps.ledger,
+          costBaselines,
         }
         return openClaudeSession(input, sessionDeps)
       },

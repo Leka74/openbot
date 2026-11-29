@@ -37,6 +37,7 @@ import {
   TestDriver,
   transcript,
   type TurnHandle,
+  withoutTurnContext,
 } from "./helpers.ts"
 
 const tasksOf = (botId: Task["botId"]) => Effect.flatMap(BackgroundTasks, (t) => t.list({ botId }))
@@ -68,7 +69,7 @@ const behavior =
   ) =>
   (turn: TurnHandle) =>
     Effect.gen(function* () {
-      const text = turn.input.text
+      const text = withoutTurnContext(turn.input.text)
       if (turn.taskId !== undefined) {
         if (text.startsWith("[Update to this work]")) {
           // a later turn of the task's session: it applied the update and answers again
@@ -189,7 +190,10 @@ describe("background tasks", () => {
     expect(out.opened).toHaveLength(2)
     expect(out.opened[1]!.sessionKey).toBe(`${out.ada.id}:${out.task.id}`)
     expect(out.opened[1]!.nativeSessionId).toBeUndefined()
-    expect(out.opened[1]!.instructions.text).toContain('You are doing one piece of work for yourself: "HN digest"')
+    expect(out.opened[1]!.instructions.text).toContain(
+      "You are doing one piece of work for yourself, named on the first line",
+    )
+    expect(out.opened[1]!.instructions.text).not.toContain("HN digest")
     expect(out.opened[0]!.instructions.text).toContain("`start_task`")
     expect(out.opened[0]!.instructions.text).not.toContain("## Right now")
     // its token carries the task and keeps the origin conversation
@@ -198,9 +202,9 @@ describe("background tasks", () => {
       revoked: true,
     })
     const taskTurn = out.handles.find((h) => h.taskId !== undefined)!
-    // its first turn: the DM's recent messages (so the brief stays short), then the brief
-    expect(taskTurn.input.text).toBe(
-      "[Recent messages of your direct chat with the owner, where this work was started (oldest first, for context)]\n[Owner]: start HN digest\n\n[The brief]\nwork on HN digest",
+    // its first turn: its title, the DM's recent messages (so the brief stays short), the brief, then the team and memory
+    expect(taskTurn.input.text).toStartWith(
+      '[The work: "HN digest"]\n\n[Recent messages of your direct chat with the owner, where this work was started (oldest first, for context)]\n[Owner]: start HN digest\n\n[The brief]\nwork on HN digest\n\n[Your team, groups and memory, as of now]\n## Your team\n',
     )
     expect(out.opened[1]!.instructions.text).toContain(
       "opens with the recent messages of the conversation the work was started from",
@@ -210,7 +214,7 @@ describe("background tasks", () => {
     const report = out.handles.at(-1)!
     expect(report.taskId).toBeUndefined()
     expect(report.conversationId).toBe(out.ada.directConversationId)
-    expect(report.input.text).toBe('[Result of "HN digest"]\nResult for work on HN digest')
+    expect(withoutTurnContext(report.input.text)).toBe('[Result of "HN digest"]\nResult for work on HN digest')
     expect(out.task).toMatchObject({ status: "succeeded", result: "Result for work on HN digest", stepCount: 1 })
     // its steps are the task's, never chat bubbles
     expect(out.detail.steps.map((s) => s.kind)).toEqual(["tool-call", "message"])
@@ -274,9 +278,12 @@ describe("background tasks", () => {
       }),
       appLayer(),
     )
-    const reports = out.handles.filter((h) => h.taskId === undefined && h.input.text.startsWith("[Result of "))
+    const reports = out.handles.filter(
+      (h) => h.taskId === undefined && withoutTurnContext(h.input.text).startsWith("[Result of "),
+    )
     const voiceOf = (text: string) =>
-      out.turns.find((t) => t.id === reports.find((r) => r.input.text.includes(text))?.turnId)?.voice
+      out.turns.find((t) => t.id === reports.find((r) => withoutTurnContext(r.input.text).includes(text))?.turnId)
+        ?.voice
     expect(voiceOf("inbox sweep")).toBe(true)
     expect(voiceOf("calendar sweep")).toBeUndefined()
   })
@@ -319,8 +326,10 @@ describe("background tasks", () => {
     expect(out.stopped).toMatchObject({ status: "cancelled", stoppedBy: "owner" })
     expect(out.byBot).toMatchObject({ status: "cancelled", stoppedBy: "bot" })
     expect(out.others).toBe("running")
-    const reports = out.handles.filter((h) => h.taskId === undefined && h.input.text.includes("[Result of"))
-    expect(reports.map((h) => h.input.text.split("\n").slice(0, 2).join("\n"))).toEqual([
+    const reports = out.handles.filter(
+      (h) => h.taskId === undefined && withoutTurnContext(h.input.text).includes("[Result of"),
+    )
+    expect(reports.map((h) => withoutTurnContext(h.input.text).split("\n").slice(0, 2).join("\n"))).toEqual([
       '[Result of "alpha"]\nThe owner stopped it before it finished.',
       '[Result of "gamma"]\nResult for work on gamma',
     ])
@@ -466,12 +475,12 @@ describe("background tasks", () => {
     expect(out.answers).toEqual([{ decision: "allow-once" }, { decision: "deny" }])
     // the task saw the group's recent messages
     expect(out.handles.find((h) => h.taskId !== undefined)!.input.text).toStartWith(
-      '[Recent messages of the group chat "launch", where this work was started (oldest first, for context)]\n[Owner]: start deploy\n',
+      '[The work: "deploy"]\n\n[Recent messages of the group chat "launch", where this work was started (oldest first, for context)]\n[Owner]: start deploy\n',
     )
     // the result is reported in the group (the origin), by the main session
     const report = out.handles.at(-1)!
     expect(report.conversationId).toBe(out.group.id)
-    expect(report.input.text).toContain('[Result of "deploy"]')
+    expect(withoutTurnContext(report.input.text)).toContain('[Result of "deploy"]')
     expect(out.dm.filter((e) => e.kind === "card")).toEqual([])
   })
 
@@ -587,20 +596,20 @@ describe("background tasks", () => {
     expect(out.task).toMatchObject({ status: "succeeded", restarts: 1 })
     expect(out.opened.find((o) => o.purpose === "task")?.nativeSessionId).toBe("native-task-old")
     const taskTurn = out.handles.find((h) => h.taskId === ("tsk_old" as TaskId))!
-    expect(taskTurn.input.text).toStartWith("[This work was cut off before you finished")
+    expect(withoutTurnContext(taskTurn.input.text)).toStartWith("[This work was cut off before you finished")
     expect(out.handles.at(-1)!.input.text).toStartWith('[Result of "Nightly audit"]')
   })
 
   test("without a session to resume it starts over knowing that; too many restarts → reported unfinished", async () => {
     const fresh = await afterRestart({})
     const taskTurn = fresh.handles.find((h) => h.taskId === ("tsk_old" as TaskId))!
-    expect(briefOf(taskTurn.input.text)).toStartWith("audit")
-    expect(taskTurn.input.text).toContain("cut off by a restart. Some of it may already be done")
+    expect(briefOf(withoutTurnContext(taskTurn.input.text))).toStartWith("audit")
+    expect(withoutTurnContext(taskTurn.input.text)).toContain("cut off by a restart. Some of it may already be done")
     expect(fresh.task.status).toBe("succeeded")
 
     const tooMany = await afterRestart({ restarts: MAX_TASK_RESTARTS })
     expect(tooMany.task).toMatchObject({ status: "failed", error: "interrupted by a restart" })
-    expect(tooMany.handles.at(-1)!.input.text).toBe(
+    expect(withoutTurnContext(tooMany.handles.at(-1)!.input.text)).toBe(
       '[Result of "Nightly audit"]\nIt could not be finished: interrupted by a restart.',
     )
   })
@@ -722,9 +731,11 @@ describe("a task sees its origin conversation", () => {
       }),
       appLayer(),
     )
-    const first = out.handles.find((h) => h.taskId !== undefined)!.input.text
+    const first = withoutTurnContext(out.handles.find((h) => h.taskId !== undefined)!.input.text)
     expect(first).toBe(
       [
+        '[The work: "film"]',
+        "",
         "[Recent messages of your direct chat with the owner, where this work was started (oldest first, for context)]",
         "[Owner]: make a short film about the architecture",
         "[You]: Quick answer to make a short film about the architecture",
@@ -746,7 +757,7 @@ describe("a task sees its origin conversation", () => {
       speaker: i % 2 === 0 ? "Owner" : "You",
       text: `message ${i}`,
     }))
-    const text = renderTaskTurn({ where: "your direct chat with the owner", messages, brief: "do it" })
+    const text = renderTaskTurn({ title: "t", where: "your direct chat with the owner", messages, brief: "do it" })
     const lines = text.split("\n").filter((l) => l.startsWith("[Owner]") || l.startsWith("[You]"))
     expect(lines).toHaveLength(TASK_CONTEXT_MESSAGES)
     expect(lines[0]).toBe(`[You]: message ${45 - TASK_CONTEXT_MESSAGES}`)
@@ -754,6 +765,7 @@ describe("a task sees its origin conversation", () => {
     expect(text.endsWith("[The brief]\ndo it")).toBe(true)
 
     const long = renderTaskTurn({
+      title: "t",
       where: "x",
       messages: Array.from({ length: 10 }, (_, i) => ({ speaker: "@Bob", text: `${i}`.repeat(6_000) })),
       brief: "do it",
@@ -763,8 +775,10 @@ describe("a task sees its origin conversation", () => {
     expect(kept.at(-1)!.startsWith("[@Bob]: 9999")).toBe(true)
     expect(kept.every((l) => l.endsWith("…") && l.length < 4_200)).toBe(true)
     expect(new TextEncoder().encode(kept.join("\n")).length).toBeLessThanOrEqual(TASK_CONTEXT_BYTES)
-    // nothing to show: just the brief
-    expect(renderTaskTurn({ where: "x", messages: [], brief: " do it " })).toBe("[The brief]\ndo it")
+    // nothing to show: just the title and the brief
+    expect(renderTaskTurn({ title: "t", where: "x", messages: [], brief: " do it " })).toBe(
+      '[The work: "t"]\n\n[The brief]\ndo it',
+    )
   })
 })
 
@@ -822,7 +836,10 @@ describe("updates to running work (update_task)", () => {
         .map((s) => (s.kind === "message" ? s.text : "")),
     ).toEqual(["The globe at the start is off screen; center it."])
     // the result came back to the main session once
-    expect(out.handles.filter((h) => h.taskId === undefined && h.input.text.includes("[Result of")).length).toBe(1)
+    expect(
+      out.handles.filter((h) => h.taskId === undefined && withoutTurnContext(h.input.text).includes("[Result of"))
+        .length,
+    ).toBe(1)
   })
 
   test("without steering it waits for the turn to end; the work goes on with it and answers again", async () => {
@@ -866,12 +883,16 @@ describe("updates to running work (update_task)", () => {
     const taskTurns = out.handles.filter((h) => h.taskId !== undefined)
     expect(taskTurns).toHaveLength(2)
     expect(taskTurns[1]!.sessionKey).toBe(taskTurns[0]!.sessionKey) // the same session goes on
-    expect(taskTurns[1]!.input.text).toStartWith("[Update to this work]\nCenter the globe.\n\n")
-    expect(taskTurns[1]!.input.text).toContain("give your complete final answer again")
+    expect(withoutTurnContext(taskTurns[1]!.input.text)).toStartWith("[Update to this work]\nCenter the globe.\n\n")
+    expect(withoutTurnContext(taskTurns[1]!.input.text)).toContain("give your complete final answer again")
     expect(out.opened).toHaveLength(2) // main + the task's (no new session for the update)
     expect(out.task).toMatchObject({ status: "succeeded", result: "Redone with: Center the globe." })
-    const reports = out.handles.filter((h) => h.taskId === undefined && h.input.text.includes("[Result of"))
-    expect(reports.map((h) => h.input.text)).toEqual(['[Result of "film"]\nRedone with: Center the globe.'])
+    const reports = out.handles.filter(
+      (h) => h.taskId === undefined && withoutTurnContext(h.input.text).includes("[Result of"),
+    )
+    expect(reports.map((h) => withoutTurnContext(h.input.text))).toEqual([
+      '[Result of "film"]\nRedone with: Center the globe.',
+    ])
     // work that is over says so; nothing runs again
     expect(out.after.delivery).toBe("finished")
     expect(out.after.task.status).toBe("succeeded")
@@ -903,8 +924,12 @@ describe("updates to running work (update_task)", () => {
     )
     expect(out.waiting).toBe("queued")
     expect(out.updated.delivery).toBe("queued")
-    const turn = out.handles.find((h) => h.taskId !== undefined && h.input.text.includes("work on two"))!
-    expect(turn.input.text).toEndWith("[The brief]\nwork on two\n\n[Update to this work]\nMention the sidebar.")
+    const turn = out.handles.find(
+      (h) => h.taskId !== undefined && withoutTurnContext(h.input.text).includes("work on two"),
+    )!
+    expect(withoutTurnContext(turn.input.text)).toEndWith(
+      "[The brief]\nwork on two\n\n[Update to this work]\nMention the sidebar.",
+    )
   })
 
   test("refuses a task session, an empty update and another bot's work", async () => {

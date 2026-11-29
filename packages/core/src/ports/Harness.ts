@@ -73,26 +73,30 @@ export type HarnessCapabilities = ContractHarnessCapabilities
  * Claude `systemPrompt.append`, Codex `developerInstructions`, OpenCode instruction entries.
  */
 export interface RenderedInstructions {
-  /** Full instruction text, sections joined in order. */
+  /** The system instructions, sections joined in order. Changes rarely: it heads the prompt cache. */
   readonly text: string
   readonly sections: {
-    /** OpenBot base: who you are, the team, openbot tools, async rules for ask_user/approvals. */
+    /** OpenBot base: who you are, openbot tools, async rules for ask_user/approvals. */
     readonly base: string
     /** The bot's own `instructions`. */
     readonly persona: string
+    /** `placement.promptAppend`. */
+    readonly placement: string
+    /** How to use the owner's Slack while it is connected (D3.4); absent or empty: not connected. */
+    readonly slack?: string | undefined
+  }
+  /** Stable hash of `text`; a change means the session must be reopened. */
+  readonly hash: string
+  readonly turnContext: {
     /** Team roster, one line per bot. */
     readonly team: string
     /** The group chats the bot is in (title, id, members), one line per group; absent or empty: none. */
     readonly groups?: string | undefined
     /** `MEMORY.md` index (capped at 4 KB). */
     readonly memoryIndex: string
-    /** `placement.promptAppend`. */
-    readonly placement: string
-    /** How to use the owner's Slack while it is connected (D3.4); absent or empty: not connected. */
-    readonly slack?: string | undefined
+    readonly text: string
+    readonly hash: string
   }
-  /** Stable hash of `text`; a change means the session must be reopened (Claude snapshot semantics). */
-  readonly hash: string
 }
 
 export interface TurnAttachment {

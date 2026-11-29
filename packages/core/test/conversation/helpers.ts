@@ -18,6 +18,7 @@ import type {
   TurnId,
 } from "@openbot/contracts"
 import { Cause, Context, Deferred, Effect, Fiber, Layer, Queue, Ref, Scope, Stream } from "effect"
+import { TURN_CONTEXT_TAG } from "../../src/services/conversation/InstructionRenderer.ts"
 import {
   CallPresence,
   BotService,
@@ -57,6 +58,11 @@ import {
 } from "../../src/testing/index.ts"
 
 // ============================================================================ the test driver
+
+export const withoutTurnContext = (text: string): string => {
+  const at = text.indexOf(`\n\n${TURN_CONTEXT_TAG}\n`)
+  return at === -1 ? text : text.slice(0, at)
+}
 
 /** One turn as the test driver sees it. Behaviors drive it with `emit` and end it with `complete` & co. */
 export interface TurnHandle {

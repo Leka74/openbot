@@ -8,7 +8,18 @@ import { Effect, Layer, Ref } from "effect"
 import { AttachmentService, ConversationService, inProfile, Messaging, SendFileLimits } from "../../src/ports/index.ts"
 import { BOT_DM_HINT } from "../../src/services/conversation/BotRunner.ts"
 import { NodeFilesFake, runTest } from "../../src/testing/index.ts"
-import { appLayer, createBot, eventsOf, messagesOf, send, settled, TestDriver, transcript, turnsOf } from "./helpers.ts"
+import {
+  appLayer,
+  createBot,
+  eventsOf,
+  messagesOf,
+  send,
+  settled,
+  TestDriver,
+  transcript,
+  turnsOf,
+  withoutTurnContext,
+} from "./helpers.ts"
 
 const workspaceOf = (botId: string) => `/openbot-test/bots/${botId}/workspace`
 const sha = (bytes: Uint8Array | undefined) =>
@@ -58,7 +69,7 @@ describe("bot → bot files", () => {
         yield* settled(bob.directConversationId)
         const handles = yield* driver.turns
         const bobTurn = handles.find((h) => h.bot.id === bob.id)!
-        const match = inboxRe.exec(bobTurn.input.text)!
+        const match = inboxRe.exec(withoutTurnContext(bobTurn.input.text))!
         return {
           ada,
           bob,
@@ -99,7 +110,7 @@ describe("bot → bot files", () => {
     )
     // the file was copied into Bob's workspace and the turn text points at it
     expect(out.bobTurns.map((t) => [t.trigger, t.status])).toEqual([["bot", "completed"]])
-    expect(out.bobTurn.input.text).toBe(
+    expect(withoutTurnContext(out.bobTurn.input.text)).toBe(
       `${BOT_DM_HINT}\n[Direct message from @Ada]: Here is the architecture diagram\n[Attachments: inbox/${delivered.attachments[0]!.id}/diagram.png (image/png, 5 KB)]`,
     )
     expect(sha(out.copied)).toBe(sha(data))
@@ -142,7 +153,7 @@ describe("bot → bot files", () => {
         yield* settled(group, 2)
         const handles = yield* driver.turns
         const bobTurn = handles.find((h) => h.bot.id === bob.id)!
-        const match = inboxRe.exec(bobTurn.input.text)!
+        const match = inboxRe.exec(withoutTurnContext(bobTurn.input.text))!
         return {
           ada,
           bob,
@@ -167,7 +178,7 @@ describe("bot → bot files", () => {
     expect(messagesOf(out.bobDm)).toHaveLength(0)
     // woken once (the caption's @mention does not wake Bob a second time)
     expect(out.bobTurns).toHaveLength(1)
-    expect(out.bobTurn.input.text).toContain(
+    expect(withoutTurnContext(out.bobTurn.input.text)).toContain(
       `[@Ada]: @Bob the numbers you asked for [attached: revenue.csv (text/csv, 25 bytes)]`,
     )
     expect(out.match[1]).toBe(`inbox/${posted.attachments[0]!.id}/revenue.csv`)
@@ -209,7 +220,7 @@ describe("bot → bot files", () => {
             ),
       )
     const seeing = await run(true)
-    expect(seeing.turn.input.text).toBe(
+    expect(withoutTurnContext(seeing.turn.input.text)).toBe(
       `Look at these\n[Attachments: inbox/${seeing.photo.id}/photo.png (image/png, 3 KB), inbox/${seeing.notes.id}/notes.txt (text/plain, 5 bytes)]`,
     )
     expect(seeing.copiedPhoto?.byteLength).toBe(3000)
@@ -218,7 +229,7 @@ describe("bot → bot files", () => {
     const blind = await run(false)
     expect(blind.turn.input.attachments).toEqual([])
     const capped = await run(true, 1000)
-    expect(capped.turn.input.text).toContain(
+    expect(withoutTurnContext(capped.turn.input.text)).toContain(
       "photo.png (image/png, 3 KB; not copied to your computer: it is larger than the 1 KB limit)",
     )
     expect(capped.copiedPhoto).toBeUndefined()

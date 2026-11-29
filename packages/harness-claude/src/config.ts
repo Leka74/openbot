@@ -8,7 +8,7 @@
  *   own `attribution` setting never reaches a bot). `HOME` is never changed. The default
  *   account keeps the brain's `CLAUDE_CONFIG_DIR` (the user's login keeps working); an account the
  *   owner added points `CLAUDE_CONFIG_DIR` at that account's own config dir (profile.ts).
- * - Memory: native auto-memory off (default; OpenBot renders the index into the instructions), or
+ * - Memory: native auto-memory off (default; OpenBot sends the index in the turn text), or
  *   pointed at the bot's memory directory (D2.1/D5.4 opt-in).
  * - The OpenBot skills library is mounted as a local plugin when it exists (D5.5).
  * - Built-ins that overlap OpenBot features are disallowed; `brain-mcp-hands` turns every built-in
@@ -120,7 +120,7 @@ export const buildQueryOptions = (input: QueryOptionsInput): SdkOptions => {
       type: "preset",
       preset: "claude_code",
       append: instructions.text,
-      // Persona/memory/placement edits must apply on resume (§4.3.7), not stay frozen in the snapshot.
+      // Persona/placement edits must apply on resume (§4.3.7), not stay frozen in the snapshot.
       snapshot: false,
     },
     settingSources: [],

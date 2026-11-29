@@ -185,15 +185,16 @@ describe("MCP names", () => {
 describe("instruction entries (persona, never agent.system)", () => {
   const rendered = (sections: Partial<RenderedInstructions["sections"]>, text = "all"): RenderedInstructions => ({
     text,
-    sections: { base: "", persona: "", team: "", memoryIndex: "", placement: "", ...sections },
+    sections: { base: "", persona: "", placement: "", ...sections },
     hash: "h",
+    turnContext: { team: "", memoryIndex: "", text: "", hash: "c" },
   })
 
   test("one entry per non-empty section, in render order", () => {
-    expect(instructionEntries(rendered({ base: " Base ", memoryIndex: "- fact", placement: "Runs here." }))).toEqual([
+    expect(instructionEntries(rendered({ base: " Base ", placement: "Runs here.", slack: "Slack is on." }))).toEqual([
       { key: "openbot.base", value: "Base" },
-      { key: "openbot.memory", value: "- fact" },
       { key: "openbot.placement", value: "Runs here." },
+      { key: "openbot.slack", value: "Slack is on." },
     ])
   })
 
@@ -205,9 +206,7 @@ describe("instruction entries (persona, never agent.system)", () => {
   })
 
   test("keys match OpenCode's entry key pattern", () => {
-    for (const { key } of instructionEntries(
-      rendered({ base: "a", persona: "b", team: "c", memoryIndex: "d", placement: "e" }),
-    )) {
+    for (const { key } of instructionEntries(rendered({ base: "a", persona: "b", placement: "c", slack: "d" }))) {
       expect(key).toMatch(/^[a-z0-9][a-z0-9._-]*$/)
     }
   })
