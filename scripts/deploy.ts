@@ -179,6 +179,11 @@ const run = (cmd: ReadonlyArray<string>, cwd = repo) => {
   return { ok: proc.exitCode === 0, out: `${proc.stdout.toString()}${proc.stderr.toString()}`.trim() }
 }
 
+const gitOutput = (...args: ReadonlyArray<string>): string | undefined => {
+  const proc = Bun.spawnSync(["git", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" })
+  return proc.exitCode === 0 ? proc.stdout.toString().trim() : undefined
+}
+
 /** `20261028-132249` (UTC). */
 const timeStamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)
 
@@ -186,8 +191,9 @@ const releaseId = () => {
   const given = option("--release-id")
   if (given !== undefined) return given
   const stamp = timeStamp()
-  const sha = run(["git", "rev-parse", "--short", "HEAD"]).out
-  const dirty = run(["git", "status", "--porcelain"]).out !== ""
+  const sha = gitOutput("rev-parse", "--short", "HEAD")
+  const status = gitOutput("status", "--porcelain")
+  const dirty = status !== undefined && status !== ""
   return `${stamp}-${sha || "nogit"}${dirty ? "-dirty" : ""}`
 }
 
@@ -212,6 +218,12 @@ const prepareRelease = (previous: string | undefined) => {
     const sha = /-([0-9a-f]{7,40})(?:-dirty)?$/.exec(id)?.[1]
     const info = { version: id, ...(sha === undefined ? {} : { sha }), dirty: id.endsWith("-dirty") }
     writeFileSync(join(release, "release.json"), `${JSON.stringify(info, null, 2)}\n`)
+  }
+  say("installing the packages for this machine")
+  const installed = run(["bun", "install", "--frozen-lockfile", "--filter", "!@openbot/mobile"], release)
+  if (!installed.ok) {
+    rmSync(release, { recursive: true, force: true })
+    fail(`installing the packages failed, nothing was changed:\n${installed.out}`)
   }
   const loads = run(["bun", "apps/server/src/main.ts", "--version"], release)
   if (!loads.ok) {
@@ -382,6 +394,10 @@ const prune = (keep: ReadonlyArray<string>) => {
 // ---------------------------------------------------------------------------- another machine
 
 const STAGING = ".local/share/openbot-staging"
+const SERVICE_BUN_FIRST_ON_PATH = [
+  `BUN_DIR=$(sed -n 's|^ExecStart=\\([^ ]*\\)/bun .*|\\1|p' "$HOME/.config/systemd/user/${SERVICE}" 2>/dev/null | sed "s|%h|$HOME|")`,
+  'PATH="${BUN_DIR:+$BUN_DIR:}$HOME/.bun/bin:$HOME/.local/bin:$PATH"',
+].join(" && ")
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`
 
 /** Copies the working tree to the brain's machine and deploys there (the release is named here: git is not copied). */
@@ -394,14 +410,14 @@ const shipTo = (host: string): never => {
     "--delete",
     "-e",
     ssh.join(" "),
-    ...EXCLUDES.flatMap((pattern) => ["--exclude", pattern]),
+    ...[...EXCLUDES, "node_modules"].flatMap((pattern) => ["--exclude", pattern]),
     `${repo}/`,
     `${host}:${STAGING}/`,
   ])
   if (!copied.ok) fail(`copying to ${host} failed:\n${copied.out}`)
   const forwarded = own.filter((arg, i) => arg !== "--local" && arg !== "--to" && own[i - 1] !== "--to")
   const command = [
-    `cd ${STAGING} && PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH" exec bun scripts/deploy.ts --local --release-id ${quote(releaseId())}`,
+    `cd ${STAGING} && ${SERVICE_BUN_FIRST_ON_PATH} && exec bun scripts/deploy.ts --local --release-id ${quote(releaseId())}`,
     ...forwarded.map(quote),
     ...(passed === undefined ? [] : ["--", ...passed.map(quote)]),
   ].join(" ")
