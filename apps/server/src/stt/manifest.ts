@@ -1,3 +1,5 @@
+import parakeetFiles from "./parakeet-files.json"
+
 export type SttPlatform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64"
 
 export interface SttArchive {
@@ -6,9 +8,25 @@ export interface SttArchive {
   readonly bytes: number
 }
 
+export interface PinnedFile {
+  readonly path: string
+  readonly bytes: number
+  readonly sha256: string
+}
+
+/** A model's files, each downloaded from `${url}/${path}` (`bun scripts/pin-model-files.ts` writes them). */
+export interface PinnedFiles {
+  readonly url: string
+  readonly files: ReadonlyArray<PinnedFile>
+}
+
+export const pinnedBytes = (pinned: PinnedFiles): number => pinned.files.reduce((sum, file) => sum + file.bytes, 0)
+
 export interface SttModel {
   readonly label: string
-  readonly archive: SttArchive
+  readonly files: PinnedFiles
+  /** Installs marked with this tarball's SHA-256 hold the same files, byte for byte. */
+  readonly previousArchiveSha256: string
   readonly modelType: string
   readonly encoder: string
   readonly decoder: string
@@ -57,11 +75,8 @@ export const PARAKEET_MANIFEST: SttManifest = {
   },
   model: {
     label: "Parakeet TDT 0.6B v3",
-    archive: {
-      url: `${SHERPA_ONNX_RELEASES}/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2`,
-      sha256: "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
-      bytes: 487_170_055,
-    },
+    files: parakeetFiles,
+    previousArchiveSha256: "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
     modelType: "nemo_transducer",
     encoder: "encoder.int8.onnx",
     decoder: "decoder.int8.onnx",

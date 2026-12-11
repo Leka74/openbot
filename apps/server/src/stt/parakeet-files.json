@@ -1,0 +1,45 @@
+{
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78",
+  "files": [
+    {
+      "path": "decoder.int8.onnx",
+      "bytes": 11845275,
+      "sha256": "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e"
+    },
+    {
+      "path": "encoder.int8.onnx",
+      "bytes": 652184281,
+      "sha256": "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247"
+    },
+    {
+      "path": "joiner.int8.onnx",
+      "bytes": 6355277,
+      "sha256": "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3"
+    },
+    {
+      "path": "test_wavs/de.wav",
+      "bytes": 121388,
+      "sha256": "36d3c4845b9808a1656a2a2e92d884590e2db94389e6fe559643291ae0cd3710"
+    },
+    {
+      "path": "test_wavs/en.wav",
+      "bytes": 184608,
+      "sha256": "148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6"
+    },
+    {
+      "path": "test_wavs/es.wav",
+      "bytes": 235052,
+      "sha256": "49fd2cfa4b62db7068143c582b35de9d31ec2733495ece3611105131d21de06c"
+    },
+    {
+      "path": "test_wavs/fr.wav",
+      "bytes": 219180,
+      "sha256": "b59be4349b92d344fb903677165eaf4694025d1ab119c608726ecbcb3164b528"
+    },
+    {
+      "path": "tokens.txt",
+      "bytes": 93939,
+      "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+    }
+  ]
+}

@@ -2,33 +2,24 @@
  * Voice calls' files and process (experiment): `<data>/voice` holds Kokoro (`voices/`); a call starts
  * the speaker (Kokoro through sherpa-onnx, the library voice input installed).
  */
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, rm, writeFile } from "node:fs/promises"
 import { availableParallelism } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  archiveFileName,
-  downloadVerified,
-  errorReason,
-  killGroup,
-  libraryPathWith,
-  sharedLibraryName,
-  unpackSingleFolder,
-} from "../stt/engine.ts"
+import { downloadPinned, errorReason, killGroup, libraryPathWith, sharedLibraryName } from "../stt/engine.ts"
+import { pinnedBytes } from "../stt/manifest.ts"
 import type { VoiceManifest } from "./manifest.ts"
 import type { SpeakerLaunch, SpeakerReply, SpeakerRequest } from "./speaker-protocol.ts"
 
 export interface VoiceLayout {
   readonly root: string
   readonly voices: string
-  readonly work: string
   readonly marker: string
 }
 
 export const voiceLayout = (root: string): VoiceLayout => ({
   root,
   voices: path.join(root, "voices"),
-  work: path.join(root, "work"),
   marker: path.join(root, "installed.json"),
 })
 
@@ -37,11 +28,10 @@ const STOP_GRACE_MS = 2_000
 const STDERR_TAIL_CHARS = 2_000
 const MAX_SPEAKER_THREADS = 4
 
-const markerOf = (manifest: VoiceManifest) => manifest.voices.archive.sha256
-
 export const isVoiceInstalled = async (layout: VoiceLayout, manifest: VoiceManifest): Promise<boolean> => {
   try {
-    return (await readFile(layout.marker, "utf8")).trim() === markerOf(manifest)
+    const marker = (await readFile(layout.marker, "utf8")).trim()
+    return marker === manifest.voices.files.url || marker === manifest.voices.previousArchiveSha256
   } catch {
     return false
   }
@@ -54,14 +44,11 @@ export const downloadVoice = async (
   signal: AbortSignal,
 ): Promise<void> => {
   await rm(layout.root, { recursive: true, force: true })
-  await mkdir(layout.work, { recursive: true })
-  const archive = manifest.voices.archive
+  const files = manifest.voices.files
+  const downloadBytes = pinnedBytes(files)
   try {
-    const file = path.join(layout.work, archiveFileName(archive))
-    await downloadVerified(archive, file, (received) => onProgress(received, archive.bytes), signal)
-    await unpackSingleFolder(file, layout.voices, path.join(layout.work, "staging"))
-    await rm(layout.work, { recursive: true, force: true })
-    await writeFile(layout.marker, markerOf(manifest))
+    await downloadPinned(files, layout.voices, (received) => onProgress(received, downloadBytes), signal)
+    await writeFile(layout.marker, files.url)
   } catch (error) {
     await rm(layout.root, { recursive: true, force: true }).catch(() => undefined)
     throw error

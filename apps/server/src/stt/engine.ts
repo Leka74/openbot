@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { availableParallelism } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import type { SttArchive, SttModel } from "./manifest.ts"
+import { type PinnedFiles, pinnedBytes, type SttArchive, type SttModel } from "./manifest.ts"
 import type { RecognizerLaunch, RecognizerReply, RecognizerRequest } from "./recognizer-protocol.ts"
 
 export interface SttLayout {
@@ -24,12 +24,15 @@ export const sttLayout = (root: string): SttLayout => ({
 
 interface InstalledMarker {
   readonly runtimeSha256: string
-  readonly modelSha256: string
+  readonly modelUrl?: string
+  /** Written when the model came as a tarball. */
+  readonly modelSha256?: string
 }
 
 export const RECOGNIZER_PROCESS_ENTRY = fileURLToPath(new URL("./recognizer-process.ts", import.meta.url))
 const RECOGNIZER_STOP_GRACE_MS = 2_000
 const UNPACK_TIMEOUT_MS = 600_000
+const PARALLEL_DOWNLOADS = 8
 const MAX_RECOGNIZER_THREADS = 4
 const STDERR_TAIL_CHARS = 2_000
 const ERROR_TAIL_LINES = 3
@@ -48,14 +51,17 @@ export const errorReason = (stderr: string): string => {
 export const isInstalled = async (layout: SttLayout, runtime: SttArchive, model: SttModel): Promise<boolean> => {
   try {
     const marker = JSON.parse(await readFile(layout.marker, "utf8")) as InstalledMarker
-    return marker.runtimeSha256 === runtime.sha256 && marker.modelSha256 === model.archive.sha256
+    return (
+      marker.runtimeSha256 === runtime.sha256 &&
+      (marker.modelUrl === model.files.url || marker.modelSha256 === model.previousArchiveSha256)
+    )
   } catch {
     return false
   }
 }
 
 export const markInstalled = (layout: SttLayout, runtime: SttArchive, model: SttModel): Promise<void> => {
-  const marker: InstalledMarker = { runtimeSha256: runtime.sha256, modelSha256: model.archive.sha256 }
+  const marker: InstalledMarker = { runtimeSha256: runtime.sha256, modelUrl: model.files.url }
   return writeFile(layout.marker, JSON.stringify(marker))
 }
 
@@ -111,6 +117,46 @@ export const unpackSingleFolder = async (archiveFile: string, destination: strin
 
 export const archiveFileName = (archive: SttArchive): string => path.basename(new URL(archive.url).pathname)
 
+export const downloadPinned = async (
+  pinned: PinnedFiles,
+  into: string,
+  onReceived: (bytes: number) => void,
+  signal: AbortSignal,
+) => {
+  const failed = new AbortController()
+  const cancelled = AbortSignal.any([signal, failed.signal])
+  const queue = [...pinned.files]
+  let received = 0
+  let failure: unknown
+  const worker = async () => {
+    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+      const target = path.join(into, file.path)
+      let counted = 0
+      await mkdir(path.dirname(target), { recursive: true })
+      await downloadVerified(
+        { url: `${pinned.url}/${file.path}`, sha256: file.sha256, bytes: file.bytes },
+        target,
+        (bytes) => {
+          received += bytes - counted
+          counted = bytes
+          onReceived(received)
+        },
+        cancelled,
+      )
+    }
+  }
+  // every worker has stopped before this returns, so the caller can clean up after a failure
+  await Promise.all(
+    Array.from({ length: PARALLEL_DOWNLOADS }, () =>
+      worker().catch((error: unknown) => {
+        failure ??= error
+        failed.abort()
+      }),
+    ),
+  )
+  if (failure !== undefined) throw failure
+}
+
 export const downloadStt = async (
   layout: SttLayout,
   runtime: SttArchive,
@@ -120,20 +166,18 @@ export const downloadStt = async (
 ): Promise<void> => {
   await rm(layout.root, { recursive: true, force: true })
   await mkdir(layout.work, { recursive: true })
-  const downloadBytes = runtime.bytes + model.archive.bytes
-  const parts = [
-    { archive: runtime, destination: layout.runtime },
-    { archive: model.archive, destination: layout.model },
-  ]
-  let completedBytes = 0
+  const downloadBytes = runtime.bytes + pinnedBytes(model.files)
   try {
-    for (const { archive, destination } of parts) {
-      const file = path.join(layout.work, archiveFileName(archive))
-      await downloadVerified(archive, file, (received) => onProgress(completedBytes + received, downloadBytes), signal)
-      completedBytes += archive.bytes
-      await unpackSingleFolder(file, destination, path.join(layout.work, "staging"))
-      await rm(file, { force: true })
-    }
+    const file = path.join(layout.work, archiveFileName(runtime))
+    await downloadVerified(runtime, file, (received) => onProgress(received, downloadBytes), signal)
+    await unpackSingleFolder(file, layout.runtime, path.join(layout.work, "staging"))
+    await rm(file, { force: true })
+    await downloadPinned(
+      model.files,
+      layout.model,
+      (received) => onProgress(runtime.bytes + received, downloadBytes),
+      signal,
+    )
   } catch (error) {
     await rm(layout.root, { recursive: true, force: true }).catch(() => undefined)
     throw error

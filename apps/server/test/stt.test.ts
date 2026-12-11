@@ -9,11 +9,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { RECOGNIZER_PROCESS_ENTRY, startRecognizer, sttLayout } from "../src/stt/engine.ts"
-import { type SttArchive, type SttManifest, sttPlatformOf } from "../src/stt/manifest.ts"
+import { type PinnedFiles, pinnedBytes, type SttArchive, type SttManifest, sttPlatformOf } from "../src/stt/manifest.ts"
 import { containsSpeech, findSegmentEnd, leadingSilenceToDrop, speechThreshold } from "../src/stt/segmenter.ts"
 import { SpeechToText, SpeechToTextLive, type SpeechToTextOptions } from "../src/stt/service.ts"
 import { DictationSession } from "../src/stt/session.ts"
-import { eventually, login, type OpenBotClient, rpcClient, startServer, type TestServer } from "./helpers.ts"
+import {
+  eventually,
+  login,
+  type OpenBotClient,
+  pinFolder,
+  repinned,
+  rpcClient,
+  startServer,
+  type TestServer,
+} from "./helpers.ts"
 
 const RATE = 16_000
 const SPEECH_LEVEL = 0.3
@@ -51,8 +60,8 @@ const occurrences = (text: string, word: string) => text.split(word).length - 1
 
 interface Fixtures {
   runtime: SttArchive
-  model: SttArchive
-  misheardModel: SttArchive
+  model: PinnedFiles
+  misheardModel: PinnedFiles
   twoFolderRuntime: SttArchive
   endlessRuntime: SttArchive
   failNextDownload: boolean
@@ -70,6 +79,8 @@ const archive = (root: string, origin: string, file: string, ...folders: Readonl
     bytes: contents.byteLength,
   }
 }
+
+const OLD_MODEL_TARBALL_SHA256 = "1".repeat(64)
 
 const writeModel = (root: string, folder: string, misheard?: string) => {
   mkdirSync(join(root, folder, "test_wavs"), { recursive: true })
@@ -105,8 +116,8 @@ const makeFixtures = (): Fixtures => {
   })
   const origin = `http://127.0.0.1:${server.port}`
   fixtures.runtime = archive(root, origin, "fake-runtime.tar.bz2", "fake-runtime")
-  fixtures.model = archive(root, origin, "fake-model.tar.bz2", "fake-model")
-  fixtures.misheardModel = archive(root, origin, "misheard-model.tar.bz2", "misheard-model")
+  fixtures.model = pinFolder(root, origin, "fake-model")
+  fixtures.misheardModel = pinFolder(root, origin, "misheard-model")
   fixtures.twoFolderRuntime = archive(root, origin, "two-folders.tar.bz2", "fake-runtime", "other-runtime")
   fixtures.endlessRuntime = { url: `${origin}/endless.tar.bz2`, sha256: "0".repeat(64), bytes: 1_000_000 }
   fixtures.stop = () => {
@@ -118,7 +129,7 @@ const makeFixtures = (): Fixtures => {
 
 const manifestFor = (
   fixtures: Fixtures,
-  parts?: { readonly runtime?: SttArchive | null; readonly model?: SttArchive },
+  parts?: { readonly runtime?: SttArchive | null; readonly model?: PinnedFiles },
 ): SttManifest => {
   const platform = sttPlatformOf(process.platform, process.arch)
   const runtime = parts?.runtime === undefined ? fixtures.runtime : parts.runtime
@@ -126,7 +137,8 @@ const manifestFor = (
     runtimes: platform === undefined || runtime === null ? {} : { [platform]: runtime },
     model: {
       label: "Fake Parakeet",
-      archive: parts?.model ?? fixtures.model,
+      files: parts?.model ?? fixtures.model,
+      previousArchiveSha256: OLD_MODEL_TARBALL_SHA256,
       modelType: "nemo_transducer",
       encoder: "encoder.int8.onnx",
       decoder: "decoder.int8.onnx",
@@ -340,7 +352,7 @@ describe("voice input over RPC", () => {
           expect(yield* client["stt.status"]()).toEqual({
             state: "absent",
             model: "Fake Parakeet",
-            downloadBytes: fixtures.runtime.bytes + fixtures.model.bytes,
+            downloadBytes: fixtures.runtime.bytes + pinnedBytes(fixtures.model),
           })
           expect(yield* Effect.flip(client["stt.open"]())).toMatchObject({ _tag: "Unavailable" })
           expect(yield* installed(client)).toEqual({ state: "ready", model: "Fake Parakeet" })
@@ -530,6 +542,14 @@ describe("voice input over RPC", () => {
     await failsWith(manifestFor(fixtures, { runtime: fixtures.twoFolderRuntime }), "exactly one folder")
     await failsWith(manifestFor(fixtures, { model: fixtures.misheardModel }), "misheard")
     await failsWith(manifestFor(fixtures, { runtime: { ...fixtures.runtime, sha256: "0".repeat(64) } }), "checksum")
+    await failsWith(
+      manifestFor(fixtures, { model: repinned(fixtures.model, "test_wavs/en.wav", { sha256: "0".repeat(64) }) }),
+      "en.wav does not match its pinned checksum",
+    )
+    await failsWith(
+      manifestFor(fixtures, { model: repinned(fixtures.model, "tokens.txt", { bytes: 3 }) }),
+      "tokens.txt is larger than its pinned 3 bytes",
+    )
 
     const retried = await startWithManifest(manifestFor(fixtures))
     try {
@@ -543,6 +563,24 @@ describe("voice input over RPC", () => {
     } finally {
       await retried.close()
     }
+  }, 30_000)
+
+  test("an install from the old model tarball is still ready", async () => {
+    const markedWith = async (marker: object) => {
+      const dataDir = mkdtempSync(join(tmpdir(), "openbot-server-test-"))
+      mkdirSync(join(dataDir, "stt"))
+      writeFileSync(join(dataDir, "stt", "installed.json"), JSON.stringify(marker))
+      const server = await startWithManifest(manifestFor(fixtures), { dataDir })
+      try {
+        return await withClient(server, (client) => Effect.map(client["stt.status"](), (status) => status.state))
+      } finally {
+        await server.close()
+      }
+    }
+    const runtimeSha256 = fixtures.runtime.sha256
+    expect(await markedWith({ runtimeSha256, modelSha256: OLD_MODEL_TARBALL_SHA256 })).toBe("ready")
+    expect(await markedWith({ runtimeSha256, modelSha256: "2".repeat(64) })).toBe("absent")
+    expect(await markedWith({ runtimeSha256: "2".repeat(64), modelSha256: OLD_MODEL_TARBALL_SHA256 })).toBe("absent")
   }, 30_000)
 
   test("a download that runs past its pinned size is cut off", async () => {
@@ -576,7 +614,9 @@ describe("voice input over RPC", () => {
     }
     await leavesNothing(manifestFor(fixtures, { runtime: fixtures.endlessRuntime }))
     await leavesNothing(manifestFor(fixtures, { runtime: fixtures.twoFolderRuntime }))
-    await leavesNothing(manifestFor(fixtures, { model: { ...fixtures.model, sha256: "0".repeat(64) } }))
+    await leavesNothing(
+      manifestFor(fixtures, { model: repinned(fixtures.model, "test_wavs/en.wav", { sha256: "0".repeat(64) }) }),
+    )
   }, 30_000)
 
   test("voice input cannot be turned off while it installs", async () => {
