@@ -191,6 +191,8 @@ interface Utterance {
   quietFrames: number
   /** One transcription call at a time. */
   busy: Promise<unknown>
+  /** A partial is being decoded: what is heard meanwhile goes into the next one. */
+  decoding: boolean
   latestText: string
 }
 
@@ -232,6 +234,8 @@ export class VoiceCall {
   private readonly messages = new Map<string, BotMessage>()
   /** Speech in order; bumping `generation` drops what is still queued. */
   private speaking: Promise<void> = Promise.resolve()
+  /** Kokoro gets the next sentence once the last one is back, so its timeout covers one sentence. */
+  private synthesizing: Promise<unknown> = Promise.resolve()
   private generation = 0
   /** Sentences synthesized or playing. */
   private inFlight = 0
@@ -347,20 +351,24 @@ export class VoiceCall {
     const text = speakable(sentence)
     if (text === "") return
     const generation = this.generation
+    const dropped = () => generation !== this.generation || this.ended || message?.dropped === true
     if (message !== undefined) this.waiting = false
     this.inFlight++
-    const audio = this.deps.speak(text).catch((error) => {
-      this.deps.log("voice call: Kokoro failed", { error: String(error) })
-      return new Float32Array(0)
+    const audio = this.synthesizing.then(async () => {
+      if (dropped()) return new Float32Array(0)
+      return this.deps.speak(text).catch((error) => {
+        this.deps.log("voice call: Kokoro failed", { error: String(error) })
+        return new Float32Array(0)
+      })
     })
+    this.synthesizing = audio
     this.speaking = this.speaking.then(async () => {
       const samples = await audio
       // not over the owner: while they talk it waits ("mm-hm" lets it go on, real words drop it)
       while (this.utterance !== undefined && generation === this.generation && !this.ended)
         await Bun.sleep(QUIET_POLL_MS)
       this.inFlight--
-      if (generation !== this.generation || this.ended || samples.length === 0 || message?.dropped === true)
-        return this.settle()
+      if (dropped() || samples.length === 0) return this.settle()
       if (message !== undefined) {
         if (message.line === undefined) {
           message.line = { who: "bot", text }
@@ -433,6 +441,7 @@ export class VoiceCall {
       totalSamples: heard.reduce((n, f) => n + f.length, 0),
       quietFrames: 0,
       busy: Promise.resolve(),
+      decoding: false,
       latestText: "",
     }
     this.utterance = utterance
@@ -443,25 +452,31 @@ export class VoiceCall {
     utterance.pending.push(frame)
     utterance.pendingSamples += frame.length
     utterance.totalSamples += frame.length
-    if (utterance.pendingSamples < PARTIAL_EVERY_SAMPLES) return
-    const samples = concat(utterance.pending)
-    utterance.pending = []
-    utterance.pendingSamples = 0
-    utterance.busy = utterance.busy.then(async () => {
-      const transcription = await utterance.transcription
-      if (transcription === undefined || this.utterance !== utterance) return
-      const text = await transcription.append(samples).catch(() => utterance.latestText)
-      if (text !== utterance.latestText && this.utterance === utterance && text !== "") {
-        utterance.latestText = text
-        this.deps.send({
-          type: "you",
-          text: this.held === undefined ? text : `${this.held.text} ${text}`,
-          final: false,
-        })
-        // real words, not "mm-hm": the Bot stops now, not when the owner is done
-        if (this.ducked && !isBackchannel(text)) this.talkedOver()
-      }
-    })
+    if (utterance.pendingSamples < PARTIAL_EVERY_SAMPLES || utterance.decoding) return
+    utterance.decoding = true
+    utterance.busy = utterance.busy
+      .then(async () => {
+        const transcription = await utterance.transcription
+        if (transcription === undefined || this.utterance !== utterance) return
+        // taken here, not in hear(): if the utterance ended first, `finish` gets all of it
+        const samples = concat(utterance.pending)
+        utterance.pending = []
+        utterance.pendingSamples = 0
+        const text = await transcription.append(samples).catch(() => utterance.latestText)
+        if (text !== utterance.latestText && this.utterance === utterance && text !== "") {
+          utterance.latestText = text
+          this.deps.send({
+            type: "you",
+            text: this.held === undefined ? text : `${this.held.text} ${text}`,
+            final: false,
+          })
+          // real words, not "mm-hm": the Bot stops now, not when the owner is done
+          if (this.ducked && !isBackchannel(text)) this.talkedOver()
+        }
+      })
+      .finally(() => {
+        utterance.decoding = false
+      })
   }
 
   private endUtterance() {
