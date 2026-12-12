@@ -61,6 +61,36 @@ const makeCall = (heard: ReadonlyArray<string>, speakMs = 1, audioSeconds?: numb
   return { call, sent, audio, asked, spoken }
 }
 
+/** Parakeet stand-in whose partials wait for `decoded()`; counts the audio it is given. */
+const makeSlowCall = () => {
+  const appended: Array<number> = []
+  const asked: Array<string> = []
+  const decoding = Promise.withResolvers<void>()
+  let heard = 0
+  const call = new VoiceCall({
+    transcribe: async () => ({
+      append: async (samples) => {
+        appended.push(samples.length)
+        heard += samples.length
+        await decoding.promise
+        return "Wait"
+      },
+      finish: async (samples) => {
+        heard += samples.length
+        return "Wait, which one?"
+      },
+      discard: () => undefined,
+    }),
+    speak: async () => new Float32Array(0),
+    ask: (words) => void asked.push(words),
+    send: () => undefined,
+    sendAudio: () => undefined,
+    log: () => undefined,
+  })
+  call.start()
+  return { call, appended, asked, heard: () => heard, decoded: decoding.resolve }
+}
+
 /** The Bot writing a message, a few words at a time. */
 const stream = async (call: VoiceCall, id: string, text: string) => {
   const words = text.split(/(?<= )/)
@@ -196,6 +226,45 @@ describe("a voice call", () => {
     // the Bot's next message is spoken
     await stream(call, "m2", "The eleven forty-five one.")
     await until(() => spoken().includes("The eleven forty-five one."), "the next message")
+  })
+
+  test("while a partial is being decoded, what is heard meanwhile goes into the next one", async () => {
+    const { call, appended, decoded } = makeSlowCall()
+    await say(call, tone(1))
+    await until(() => appended.length === 1, "first partial")
+    await say(call, tone(1.2))
+    expect(appended).toHaveLength(1)
+    decoded()
+    await say(call, tone(0.3))
+    await until(() => appended.length >= 2, "second partial")
+    await Bun.sleep(50)
+    // one decode for all of it, not one for each 0.4 s heard meanwhile
+    expect(appended).toHaveLength(2)
+    expect(appended[1]).toBeGreaterThan(CALL_INPUT_SAMPLE_RATE * 1.2)
+  })
+
+  test("nothing the owner said is lost when they stop during a partial, or just as one is due", async () => {
+    // whole 30 ms frames: 16 quiet, 32 loud, then 22 quiet; the utterance gets 10 frames from before it
+    // started, then 28 loud and 22 quiet ones
+    const utterance = CALL_INPUT_SAMPLE_RATE * 1.8
+    const during = makeSlowCall()
+    await say(during.call, quiet(0.48))
+    await say(during.call, tone(0.96))
+    await say(during.call, quiet(0.66))
+    during.decoded()
+    await until(() => during.asked.length === 1, "asked")
+    expect(during.heard()).toBe(utterance)
+
+    const due = makeSlowCall()
+    await say(due.call, quiet(0.48))
+    await say(due.call, tone(0.96))
+    await say(due.call, quiet(0.57))
+    due.decoded()
+    await Bun.sleep(5)
+    // the next partial is due on the first of these three frames, and the third ends the utterance
+    due.call.audio(quiet(0.09))
+    await until(() => due.asked.length === 1, "asked")
+    expect(due.heard()).toBe(utterance)
   })
 
   test('"mm-hm" or a cough over the Bot: its voice comes back and it carries on', async () => {
