@@ -12,7 +12,8 @@ import type { ConversationId } from "@openbot/contracts"
 import { FakeHarnessLive } from "@openbot/harness-fake"
 import { Context, Effect, Exit, Fiber, Layer, Ref, Scope, Stream } from "effect"
 import { RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc"
-import { mkdtempSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -23,6 +24,7 @@ import {
   type ServerOptions,
   WebAuth,
 } from "../src/index.ts"
+import type { PinnedFiles } from "../src/stt/manifest.ts"
 
 export type ServerServices = Layer.Success<ReturnType<typeof ServerLive>>
 
@@ -176,3 +178,20 @@ export const eventually = <A, E, R>(
   })
 
 export const interruptQuietly = (fiber: Fiber.Fiber<unknown, unknown>) => Fiber.interrupt(fiber)
+
+export const pinFolder = (root: string, origin: string, folder: string): PinnedFiles => ({
+  url: `${origin}/${folder}`,
+  files: [...new Bun.Glob("**").scanSync(join(root, folder))].map((file) => {
+    const contents = readFileSync(join(root, folder, file))
+    return { path: file, bytes: contents.byteLength, sha256: createHash("sha256").update(contents).digest("hex") }
+  }),
+})
+
+export const repinned = (
+  pinned: PinnedFiles,
+  path: string,
+  change: { bytes?: number; sha256?: string },
+): PinnedFiles => ({
+  ...pinned,
+  files: pinned.files.map((file) => (file.path === path ? { ...file, ...change } : file)),
+})

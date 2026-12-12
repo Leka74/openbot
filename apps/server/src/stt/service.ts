@@ -24,7 +24,7 @@ import {
   startRecognizer,
   sttLayout,
 } from "./engine.ts"
-import { PARAKEET_MANIFEST, type SttManifest, sttPlatformOf } from "./manifest.ts"
+import { PARAKEET_MANIFEST, pinnedBytes, type SttManifest, sttPlatformOf } from "./manifest.ts"
 import { DictationSession } from "./session.ts"
 
 export class SpeechToText extends Context.Service<
@@ -88,7 +88,7 @@ export const SpeechToTextLive = (options: SpeechToTextOptions): Layer.Layer<Spee
       const restingStatus = (): SttStatus =>
         runtime === undefined
           ? { state: "unsupported", model: model.label }
-          : { state: "absent", model: model.label, downloadBytes: runtime.bytes + model.archive.bytes }
+          : { state: "absent", model: model.label, downloadBytes: runtime.bytes + pinnedBytes(model.files) }
       const installedAlready =
         runtime !== undefined && (yield* Effect.promise(() => isInstalled(layout, runtime, model)))
       let status: SttStatus = installedAlready ? { state: "ready", model: model.label } : restingStatus()
@@ -300,7 +300,7 @@ export const SpeechToTextLive = (options: SpeechToTextOptions): Layer.Layer<Spee
         status = {
           state: "installing",
           model: model.label,
-          downloadBytes: runtime.bytes + model.archive.bytes,
+          downloadBytes: runtime.bytes + pinnedBytes(model.files),
           downloadedBytes: 0,
         }
         return Effect.as(Effect.forkIn(runInstall(runtime), layerScope), status)
