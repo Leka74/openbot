@@ -234,6 +234,8 @@ export class VoiceCall {
   private readonly messages = new Map<string, BotMessage>()
   /** Speech in order; bumping `generation` drops what is still queued. */
   private speaking: Promise<void> = Promise.resolve()
+  /** Kokoro gets the next sentence once the last one is back, so its timeout covers one sentence. */
+  private synthesizing: Promise<unknown> = Promise.resolve()
   private generation = 0
   /** Sentences synthesized or playing. */
   private inFlight = 0
@@ -349,20 +351,24 @@ export class VoiceCall {
     const text = speakable(sentence)
     if (text === "") return
     const generation = this.generation
+    const dropped = () => generation !== this.generation || this.ended || message?.dropped === true
     if (message !== undefined) this.waiting = false
     this.inFlight++
-    const audio = this.deps.speak(text).catch((error) => {
-      this.deps.log("voice call: Kokoro failed", { error: String(error) })
-      return new Float32Array(0)
+    const audio = this.synthesizing.then(async () => {
+      if (dropped()) return new Float32Array(0)
+      return this.deps.speak(text).catch((error) => {
+        this.deps.log("voice call: Kokoro failed", { error: String(error) })
+        return new Float32Array(0)
+      })
     })
+    this.synthesizing = audio
     this.speaking = this.speaking.then(async () => {
       const samples = await audio
       // not over the owner: while they talk it waits ("mm-hm" lets it go on, real words drop it)
       while (this.utterance !== undefined && generation === this.generation && !this.ended)
         await Bun.sleep(QUIET_POLL_MS)
       this.inFlight--
-      if (generation !== this.generation || this.ended || samples.length === 0 || message?.dropped === true)
-        return this.settle()
+      if (dropped() || samples.length === 0) return this.settle()
       if (message !== undefined) {
         if (message.line === undefined) {
           message.line = { who: "bot", text }

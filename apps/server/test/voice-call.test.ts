@@ -40,6 +40,9 @@ const makeCall = (heard: ReadonlyArray<string>, speakMs = 1, audioSeconds?: numb
   const sent: Array<VoiceServerMessage> = []
   const audio: Array<number> = []
   const asked: Array<{ words: string; first: boolean; note?: AskNote }> = []
+  const synthesized: Array<string> = []
+  let synthesizing = 0
+  let mostAtOnce = 0
   let next = 0
   const deps: CallDeps = {
     transcribe: async () => {
@@ -47,7 +50,10 @@ const makeCall = (heard: ReadonlyArray<string>, speakMs = 1, audioSeconds?: numb
       return { append: async () => text.split(" ")[0] ?? "", finish: async () => text, discard: () => undefined }
     },
     speak: async (text) => {
+      synthesized.push(text)
+      mostAtOnce = Math.max(mostAtOnce, ++synthesizing)
       await Bun.sleep(speakMs)
+      synthesizing--
       return new Float32Array(audioSeconds === undefined ? text.length * 10 : Math.round(24_000 * audioSeconds))
     },
     ask: (words, first, note) => void asked.push({ words, first, ...(Object.keys(note).length === 0 ? {} : { note }) }),
@@ -58,7 +64,7 @@ const makeCall = (heard: ReadonlyArray<string>, speakMs = 1, audioSeconds?: numb
   const call = new VoiceCall(deps)
   call.start()
   const spoken = () => sent.flatMap((m) => (m.type === "bot" ? [m.text] : []))
-  return { call, sent, audio, asked, spoken }
+  return { call, sent, audio, asked, spoken, synthesized, mostAtOnce: () => mostAtOnce }
 }
 
 /** Parakeet stand-in whose partials wait for `decoded()`; counts the audio it is given. */
@@ -226,6 +232,27 @@ describe("a voice call", () => {
     // the Bot's next message is spoken
     await stream(call, "m2", "The eleven forty-five one.")
     await until(() => spoken().includes("The eleven forty-five one."), "the next message")
+  })
+
+  test("Kokoro gets one sentence at a time, and none of a reply that was talked over", async () => {
+    const { call, sent, asked, spoken, synthesized, mostAtOnce } = makeCall(
+      ["Tell me everything.", "Wait, which one overlaps?"],
+      100,
+      0.4,
+    )
+    await say(call, tone(1))
+    await say(call, quiet(0.8))
+    await until(() => asked.length === 1, "asked")
+    call.botText("m1", "First thing. Second thing. Third thing. Fourth thing. Fifth thing. Sixth thing.", true)
+    await until(() => spoken().length >= 1, "speaking")
+    await say(call, tone(0.6))
+    await until(() => sent.some((m) => m.type === "stop"), "stopped")
+    await say(call, quiet(0.8))
+    await until(() => asked.length === 2, "asked again")
+    // long enough for all six, one at a time
+    await Bun.sleep(700)
+    expect(mostAtOnce()).toBe(1)
+    expect(synthesized).not.toContain("Sixth thing.")
   })
 
   test("while a partial is being decoded, what is heard meanwhile goes into the next one", async () => {
