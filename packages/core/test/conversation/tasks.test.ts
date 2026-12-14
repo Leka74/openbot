@@ -527,6 +527,55 @@ describe("background tasks", () => {
     expect(out.steps.some((s) => s.kind === "event" && s.event.type === "auto-decided")).toBe(true)
   })
 
+  test("a task's quickly streamed narration is stored with its final text", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const ada = yield* createBot("Ada")
+        yield* driver.setBehavior(
+          ada.id,
+          behavior(yield* BackgroundTasks, new Map(), (turn) =>
+            Effect.gen(function* () {
+              let text = ""
+              for (let i = 0; i < 30; i++) {
+                text += `w${i} `
+                yield* turn.emit({
+                  _tag: "ItemUpserted",
+                  turnId: turn.turnId,
+                  key: "narration",
+                  item: { _tag: "Message", role: "bot", text, streaming: true },
+                })
+              }
+              yield* turn.emit({
+                _tag: "ItemUpserted",
+                turnId: turn.turnId,
+                key: "narration",
+                item: { _tag: "Message", role: "bot", text: `${text}end`, streaming: false },
+              })
+            }),
+          ),
+        )
+        yield* send(ada.directConversationId, "start look")
+        yield* eventually(
+          Effect.map(tasksOf(ada.id), (ts) => ts.length === 1),
+          "started",
+        )
+        const [task] = yield* tasksOf(ada.id)
+        yield* eventually(
+          Effect.map(statusOf(task!.id), (s) => s === "succeeded"),
+          "done",
+        )
+        yield* settled(ada.directConversationId, 2)
+        return (yield* Effect.orDie((yield* TaskRepo).steps(task!.id))).filter(
+          (s) => s.kind === "message" && s.text.startsWith("w0 "),
+        )
+      }),
+      appLayer(),
+    )
+    expect(out).toHaveLength(1)
+    expect(out[0]!.kind === "message" && out[0]!.text.endsWith("w29 end") && !out[0]!.streaming).toBe(true)
+  })
+
   /** A task left running by the previous run, then boot recovery and `recover`. */
   const afterRestart = (extra: Partial<Task>) =>
     runTest(

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { HarnessEvent, KnownConversationStreamItem, KnownRosterStreamItem, TurnId } from "@openbot/contracts"
-import { Effect, Option } from "effect"
+import { Deferred, Effect, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { BotRepo, ConversationService, LiveHub, Orchestrator, sessionKeyOf } from "../../src/ports/index.ts"
 import { NotifierFake, runTest, UsageServiceFake } from "../../src/testing/index.ts"
@@ -119,6 +119,72 @@ describe("DM turn end to end", () => {
     expect(states[0]!.state).toBe("thinking")
     expect(states.some((a) => a.label === "Typing…")).toBe(true)
     expect(states[states.length - 1]!.state).toBe("idle")
+  })
+
+  test("streamed text is written at most once per interval; the order, the final text and a pause are kept", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const bot = yield* createBot("Ada")
+        const dm = bot.directConversationId
+        const paused = yield* Deferred.make<void>()
+        const resume = yield* Deferred.make<void>()
+        yield* driver.setBehavior(bot.id, (turn) =>
+          Effect.gen(function* () {
+            const stream = (key: string, text: string, streaming: boolean) =>
+              turn.emit({
+                _tag: "ItemUpserted",
+                turnId: turn.turnId,
+                key,
+                item: { _tag: "Message", role: "bot", text, streaming },
+              })
+            let text = ""
+            for (let i = 0; i < 50; i++) {
+              text += `w${i} `
+              yield* stream("m1", text, true)
+            }
+            yield* Deferred.succeed(paused, undefined)
+            yield* Deferred.await(resume)
+            yield* turn.emit({
+              _tag: "ItemUpserted",
+              turnId: turn.turnId,
+              key: "t1",
+              item: {
+                _tag: "ToolCall",
+                toolName: "Bash",
+                title: "Bash",
+                kind: "shell",
+                status: "running",
+                inputSummary: "ls",
+              },
+            })
+            yield* stream("m1", `${text}done`, false)
+            yield* turn.complete("end_turn")
+          }),
+        )
+        yield* send(dm, "go")
+        yield* Deferred.await(paused)
+        yield* eventually(
+          Effect.andThen(
+            TestClock.adjust("100 millis"),
+            Effect.map(transcript(dm), (entries) =>
+              messagesOf(entries).some((m) => m.role === "bot" && m.text.endsWith("w49 ")),
+            ),
+          ),
+          "held text written after the interval",
+        )
+        yield* Deferred.succeed(resume, undefined)
+        yield* settled(dm)
+        return yield* transcript(dm)
+      }),
+      appLayer(),
+    )
+    const botEntries = out.filter((e) => e.author.kind === "bot")
+    expect(botEntries.map((e) => e.kind)).toEqual(["message", "tool-call"])
+    const message = botEntries[0]!
+    expect(message.kind === "message" && message.text.endsWith("w49 done")).toBe(true)
+    expect(message.kind === "message" && message.streaming).toBe(false)
+    expect(message.revision).toBeLessThanOrEqual(3)
   })
 
   test("duplicate clientNonce returns the first entry; lookupSend finds it", async () => {

@@ -524,7 +524,7 @@ catch-up — is copied into the bot's workspace on its host node at `inbox/<atta
 (`NodeFiles.upload`, capped by `SendFileLimits`), and the turn text gets
 `[Attachments: inbox/…/name (mime, size), …]`. `TurnInput.attachments` then carries only the images
 (png/jpeg/gif/webp, by brain path) when `capabilities.images`, plus any file that could not be copied.
-Deliveries with files are not steered into a running turn; they queue.
+A delivery with files is steered too: its files are copied into the workspace inbox first, outside the runner's lock, and the steered text carries the `[Attachments: …]` line. If the turn ended meanwhile, it queues (the next copy writes the same inbox paths).
 
 ---
 
