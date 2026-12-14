@@ -362,6 +362,16 @@ const INLINE_IMAGE = /^image\/(png|jpeg|gif|webp)$/i
 const STEER_NOTE =
   "\n\n(Sent while you were still working. If this asks for more work that will take more than about a minute, start it with start_task and reply right away instead of doing it in this turn. If it concerns work you already started in parallel, pass it on with update_task.)"
 
+const ownerMayOvertake = (delivery: Delivery): boolean => delivery.kind === "bot-message" || delivery.kind === "routine"
+
+const nextInLine = <Q extends { readonly delivery: Delivery }>(queue: ReadonlyArray<Q>): Q | undefined => {
+  for (const queued of queue) {
+    if (queued.delivery.kind === "user-message") return queued
+    if (!ownerMayOvertake(queued.delivery)) break
+  }
+  return queue[0]
+}
+
 const isSteerable = (delivery: Delivery): boolean =>
   delivery.mode === "steer" ||
   (delivery.mode === "auto" && (delivery.kind === "user-message" || delivery.kind === "bot-message"))
@@ -622,6 +632,7 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
             onSessionClosed: (reason) => Effect.asVoid(Deferred.succeed(closed, reason)),
             onHarnessTurn: (nativeTurnId, self) =>
               adoptHarnessTurn({ nativeTurnId, ingest: self, home, closed, displayName: driver.displayName }),
+            scope,
           })
           const session = yield* driver
             .openSession({
@@ -1259,6 +1270,8 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
         )
         const conversation0 = yield* Effect.result(deps.store.get(conversationId))
         const status = terminal._tag
+        const ingestAtEnd = state.session?.ingest
+        if (ingestAtEnd !== undefined) yield* ingestAtEnd.closeTurn(active.turnId)
         const finalized = yield* finalizeTurnEntries(
           { conversationService: deps.conversationService, entries: deps.entries },
           active.turnId,
@@ -1559,14 +1572,15 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
     // ------------------------------------------------------------------ the loop
 
     /**
-     * The next turn: the oldest queued delivery, plus every queued BACKGROUND delivery of the same
+     * The next turn: the owner's oldest queued message when only bot messages and routine runs are
+     * ahead of it, else the oldest queued delivery; plus every queued BACKGROUND delivery of the same
      * conversation (batched with attribution lines). Other conversations wait their turn.
      */
     const takeNext = locked(
       Effect.gen(function* () {
         if (state.closed) return "exit" as const
         if (state.active !== undefined || state.control || deps.held()) return undefined
-        const head = state.queue[0]
+        const head = nextInLine(state.queue)
         if (head === undefined) return undefined
         const conversationId = head.delivery.conversationId
         const taken = state.queue.filter(
@@ -1657,7 +1671,39 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
 
     // ------------------------------------------------------------------ public API
 
+    const canSteerInto = (
+      active: ActiveTurn | undefined,
+      open: OpenSession | undefined,
+      delivery: Delivery,
+      capabilities: HarnessCapabilities,
+    ): active is ActiveTurn =>
+      active !== undefined &&
+      active.conversationId === delivery.conversationId &&
+      active.accepted &&
+      !active.ending &&
+      open !== undefined &&
+      capabilities.steer &&
+      isSteerable(delivery)
+
+    const filesForSteer = (delivery: Delivery, capabilities: HarnessCapabilities) =>
+      Effect.gen(function* () {
+        const open = state.session
+        if (delivery.attachmentIds.length === 0 || open === undefined) return undefined
+        if (!isWaking(delivery) || !canSteerInto(state.active, open, delivery, capabilities)) return undefined
+        const files = yield* receivedFilesOf(open, delivery.conversationId, delivery.attachmentIds)
+        return { open, ...files }
+      })
+
     const deliver = (delivery: Delivery, capabilities: HarnessCapabilities) =>
+      Effect.flatMap(filesForSteer(delivery, capabilities), (files) => deliverWithFiles(delivery, capabilities, files))
+
+    const deliverWithFiles = (
+      delivery: Delivery,
+      capabilities: HarnessCapabilities,
+      files:
+        | { readonly open: OpenSession; readonly line: string; readonly attachments: ReadonlyArray<TurnAttachment> }
+        | undefined,
+    ) =>
       locked(
         Effect.gen(function* () {
           if (state.closed) return "closed" as const
@@ -1673,25 +1719,19 @@ export const makeRunner = (deps: RunnerDeps, botId: BotId): Effect.Effect<Runner
           const active = state.active
           const open = state.session
           // Steer only into a running turn of the SAME conversation: a turn belongs to one conversation.
-          if (
-            active !== undefined &&
-            active.conversationId === delivery.conversationId &&
-            active.accepted &&
-            !active.ending &&
-            open !== undefined &&
-            capabilities.steer &&
-            isSteerable(delivery) &&
-            delivery.attachmentIds.length === 0
-          ) {
-            // (files are copied into the workspace before a turn starts, so deliveries with files queue)
+          const filesReady = delivery.attachmentIds.length === 0 || (files !== undefined && files.open === open)
+          if (canSteerInto(active, open, delivery, capabilities) && open !== undefined && filesReady) {
             const conversation = yield* Effect.result(deps.store.get(delivery.conversationId))
             const kind = conversation._tag === "Success" ? conversation.success.kind : "direct"
+            const text = [(yield* renderDelivery(delivery, kind)).text, files?.line ?? ""]
+              .filter((part) => part !== "")
+              .join("\n")
             const steered = yield* Effect.result(
               open.session.steer({
                 turnId: active.nativeTurnId ?? active.turnId,
                 conversationId: active.conversationId,
-                text: `${(yield* renderDelivery(delivery, kind)).text}${delivery.kind === "user-message" ? STEER_NOTE : ""}`,
-                attachments: [],
+                text: `${text}${delivery.kind === "user-message" ? STEER_NOTE : ""}`,
+                attachments: files?.attachments ?? [],
               }),
             )
             if (steered._tag === "Success") {

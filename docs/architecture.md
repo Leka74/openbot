@@ -362,8 +362,8 @@ core/src/
     BotService.ts         CRUD, avatar defaults (FNV-1a of id), direct conversation creation, sections, newSession, compact
     ConversationService.ts groups, membership, read state, history paging, rename/hide
     Orchestrator.ts       messages.send; routing; one runner per BOT; interrupts; group deletion; boot recovery hooks
-    BotRunner.ts          one fiber per bot (D5.0); owns the bot's single scoped HarnessSession (opened lazily, compacted after 50 idle min when its context is large, idle-evicted after 55 min, reopened with resume); FIFO of Deliveries from all its conversations; each turn belongs to one conversation; steer (same conversation only) vs queue
-    TurnIngest.ts         HarnessEvent → TranscriptEntry upserts (EntryId allocation by native key, revisions, finalize on turn end, aborted marking), Turn records, activity, usage
+    BotRunner.ts          one fiber per bot (D5.0); owns the bot's single scoped HarnessSession (opened lazily, compacted after 50 idle min when its context is large, idle-evicted after 55 min, reopened with resume); queue of Deliveries from all its conversations (the owner's messages go ahead of bot messages and routine runs); each turn belongs to one conversation; steer (same conversation only) vs queue
+    TurnIngest.ts         HarnessEvent → TranscriptEntry upserts (EntryId allocation by native key, revisions, finalize on turn end, aborted marking; streaming text of one entry is written at most every 100 ms, the first and the final write at once), Turn records, activity, usage
     GroupRouter.ts        decides target bots for a group message (D5.1)
     Messaging.ts          bot→bot (message_bot), bot→group (post_to_group), handoff_task; hop limits; event entries
     InstructionRenderer.ts persona + placement promptAppend + Slack → RenderedInstructions.text; team roster + groups + memory index → turnContext
@@ -387,7 +387,7 @@ A **Delivery** is `{id, conversationId, botId, kind: user-message|bot-message|ro
 - **Consumer:** the `BotRunner` of `botId` (one per bot, D5.0). The turn a delivery starts belongs to `delivery.conversationId`.
   - Idle: starts a turn with the delivery text (with origin tags). Queued background deliveries of the SAME conversation are batched into it, each with an attribution line.
   - Busy in the same conversation, `mode=steer`/`auto` with `capabilities.steer`: `session.steer`.
-  - Busy otherwise (or in another conversation): the delivery is queued (FIFO across conversations) and runs after the current turn; an owner message shows `delivery: "queued"`.
+  - Busy otherwise (or in another conversation): the delivery is queued (arrival order across conversations, except that the owner's messages go ahead of bot messages and routine runs) and runs after the current turn; an owner message shows `delivery: "queued"`.
   - Bot messages never interrupt a turn. A delivery steered into a turn that then ends early (not the owner's Stop) runs again as its own turn; the next turn is told the previous reply may not have been posted.
 
 #### 4.3.2 Group routing (D5.1)

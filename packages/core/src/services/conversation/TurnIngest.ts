@@ -34,7 +34,7 @@ import type {
   TurnId,
   Usage,
 } from "@openbot/contracts"
-import { Clock, Deferred, Effect, Option } from "effect"
+import { Clock, Deferred, Duration, Effect, Option, type Scope, Semaphore } from "effect"
 import { BotRepo, EntryRepo } from "../../ports/repos.ts"
 import type { ConversationService, EntryDraft, LiveHub, UsageService } from "../../ports/services.ts"
 import type { ConversationStore } from "./internal/ConversationStore.ts"
@@ -73,6 +73,11 @@ const mayBecomeNoReply = (text: string): boolean => {
 
 /** Minimum time between two context-ring publishes for one session (the last value is flushed at turn end). */
 export const CONTEXT_USAGE_THROTTLE_MS = 2_000
+
+export const STREAMING_WRITE_INTERVAL_MS = 100
+
+export const isStreamingText = (item: HarnessItem): boolean =>
+  (item._tag === "Message" || item._tag === "Reasoning") && item.streaming
 
 export const addUsage = (a: Usage | undefined, b: Usage): Usage => {
   if (a === undefined) return b
@@ -180,6 +185,8 @@ export interface SessionIngestDeps {
    * Runs on the event fiber: later events of the session wait for it.
    */
   readonly onHarnessTurn: (nativeTurnId: TurnId, ingest: SessionIngest) => Effect.Effect<HarnessTurnRoute | undefined>
+  readonly scope: Scope.Scope
+  readonly streamingWriteIntervalMs?: number | undefined
 }
 
 export interface SessionIngest {
@@ -196,6 +203,7 @@ export interface SessionIngest {
   readonly usageOf: (turnId: TurnId) => Usage | undefined
   /** Publishes a throttled context-usage value that is still pending. */
   readonly flushContextUsage: Effect.Effect<void>
+  readonly closeTurn: (turnId: TurnId) => Effect.Effect<void>
   /** Forgets a finished turn's bookkeeping. */
   readonly endTurn: (turnId: TurnId) => void
 }
@@ -261,7 +269,13 @@ export const updateSessionRow = (
   })
 
 export const makeSessionIngest = (deps: SessionIngestDeps): Effect.Effect<SessionIngest> =>
-  Effect.sync(() => {
+  Effect.gen(function* () {
+    const writeLock = yield* Semaphore.make(1)
+    const streamingIntervalMs = deps.streamingWriteIntervalMs ?? STREAMING_WRITE_INTERVAL_MS
+    const heldStreaming = new Map<string, { readonly turnId: TurnId; readonly item: HarnessItem }>()
+    const lastStreamingWrite = new Map<string, number>()
+    const closedTurns = new Set<TurnId>()
+    let flushScheduled = false
     const keys = new Map<string, EntryId>()
     const terminals = new Map<TurnId, Deferred.Deferred<TurnTerminal>>()
     const turnConversations = new Map<TurnId, ConversationId>()
@@ -315,9 +329,9 @@ export const makeSessionIngest = (deps: SessionIngestDeps): Effect.Effect<Sessio
           last === undefined || last.item._tag !== "Message"
             ? Effect.void
             : upsertItem(turnId, last.key, { ...last.item, streaming: false })
-        return Effect.andThen(
-          reply,
-          deferred === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(deferred, terminal)),
+        return closeTurn(turnId).pipe(
+          Effect.andThen(reply),
+          Effect.andThen(deferred === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(deferred, terminal))),
         )
       })
 
@@ -346,7 +360,67 @@ export const makeSessionIngest = (deps: SessionIngestDeps): Effect.Effect<Sessio
     const upsertItem = (turnId: TurnId, key: string, item: HarnessItem): Effect.Effect<void> =>
       Effect.flatMap(quietItem(turnId, key, item), (wasHeld) => (wasHeld ? Effect.void : write(turnId, key, item)))
 
+    const flushHeld = (belongs: (turnId: TurnId) => boolean = () => true) =>
+      Effect.gen(function* () {
+        for (const [key, held] of [...heldStreaming]) {
+          if (heldStreaming.get(key) !== held || !belongs(held.turnId)) continue
+          heldStreaming.delete(key)
+          lastStreamingWrite.set(key, yield* Clock.currentTimeMillis)
+          yield* writeNow(held.turnId, key, held.item)
+        }
+      })
+
+    const scheduleFlush = Effect.suspend(() => {
+      if (flushScheduled) return Effect.void
+      flushScheduled = true
+      const flushLater = Effect.sleep(Duration.millis(streamingIntervalMs)).pipe(
+        Effect.andThen(
+          writeLock.withPermits(1)(
+            Effect.suspend(() => {
+              flushScheduled = false
+              return flushHeld()
+            }),
+          ),
+        ),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            flushScheduled = false
+          }),
+        ),
+      )
+      return Effect.asVoid(Effect.forkIn(flushLater, deps.scope, { startImmediately: true }))
+    })
+
     const write = (turnId: TurnId, key: string, item: HarnessItem) =>
+      writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          const streaming = isStreamingText(item) && !closedTurns.has(turnId)
+          const last = lastStreamingWrite.get(key)
+          if (streaming && last !== undefined && now - last < streamingIntervalMs) {
+            heldStreaming.set(key, { turnId, item })
+            yield* scheduleFlush
+            return
+          }
+          heldStreaming.delete(key)
+          yield* flushHeld()
+          if (streaming) lastStreamingWrite.set(key, now)
+          else lastStreamingWrite.delete(key)
+          keep(lastStreamingWrite)
+          yield* writeNow(turnId, key, item)
+        }),
+      )
+
+    const closeTurn = (turnId: TurnId) =>
+      writeLock.withPermits(1)(
+        Effect.suspend(() => {
+          closedTurns.add(turnId)
+          keep(closedTurns)
+          return flushHeld((held) => held === turnId)
+        }),
+      )
+
+    const writeNow = (turnId: TurnId, key: string, item: HarnessItem) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         const conversationId = conversationOf(turnId)
@@ -511,7 +585,9 @@ export const makeSessionIngest = (deps: SessionIngestDeps): Effect.Effect<Sessio
           return publishContext(value)
         })
       }),
+      closeTurn,
       endTurn: (turnId) => {
+        for (const [key, held] of heldStreaming) if (held.turnId === turnId) heldStreaming.delete(key)
         terminals.delete(turnId)
         usage.delete(turnId)
         quiet.delete(turnId)

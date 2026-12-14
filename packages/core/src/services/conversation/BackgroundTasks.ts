@@ -83,7 +83,7 @@ import {
 import { ownerOnlySkills } from "./internal/skills.ts"
 import { capUtf8, compact, hashText, messageWithAttachments, orDie } from "./internal/util.ts"
 import { renderTurnContext } from "./InstructionRenderer.ts"
-import { addUsage, itemFields, type TurnTerminal } from "./TurnIngest.ts"
+import { addUsage, isStreamingText, itemFields, STREAMING_WRITE_INTERVAL_MS, type TurnTerminal } from "./TurnIngest.ts"
 
 export interface BackgroundTasksOptions {
   /** Tasks of one bot running at the same time (more wait in line). */
@@ -268,6 +268,8 @@ const makeTaskIngest = (deps: {
         yield* orDie(deps.repo.putStep(deps.task.id, entry))
       })
 
+    const lastStreamingPut = new Map<string, number>()
+
     const upsertItem = (key: string, item: HarnessItem) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -285,7 +287,15 @@ const makeTaskIngest = (deps: {
           harnessRef: { harness: deps.harness, nativeId: key },
           ...itemFields(item, key, now, previous),
         }) as unknown as KnownTranscriptEntry
-        yield* put(entry)
+        const streaming = isStreamingText(item)
+        const lastPut = lastStreamingPut.get(key)
+        if (streaming && lastPut !== undefined && now - lastPut < STREAMING_WRITE_INTERVAL_MS)
+          steps.set(entry.id, entry)
+        else {
+          if (streaming) lastStreamingPut.set(key, now)
+          else lastStreamingPut.delete(key)
+          yield* put(entry)
+        }
         if (item._tag === "Message" && item.role === "bot") {
           const existing = texts.find((t) => t.key === key)
           if (existing === undefined) texts.push({ key, text: item.text })

@@ -8,6 +8,7 @@ import { Deferred, Effect, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
 import {
   ApprovalService,
+  AttachmentService,
   BotRepo,
   ConversationService,
   EntryRepo,
@@ -46,6 +47,14 @@ const gated =
       yield* turn.say(`${turn.turnId}/m`, reply(turn))
       yield* turn.complete("end_turn")
     })
+
+const png = (size = 5000) => {
+  const bytes = new Uint8Array(size)
+  bytes.set([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 0xb0, 0, 0, 3, 0x20,
+  ])
+  return bytes
+}
 
 const statuses = (conversationId: ConversationId) =>
   Effect.map(turnsOf(conversationId), (ts) => ts.map((t) => t.status))
@@ -261,6 +270,84 @@ describe("one mind per bot", () => {
     expect(withoutTurnContext(out.steers[0]!.input.text)).toContain("start_task")
     expect(withoutTurnContext(out.steers[1]!.input.text)).not.toContain("start_task")
     expect(out.adaTurns.map((t) => t.status)).toEqual(["completed"])
+  })
+
+  test("the owner's queued message goes ahead of queued bot messages and routine runs", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const messaging = yield* Messaging
+        const ada = yield* createBot("Ada")
+        const bob = yield* createBot("Bob")
+        const group = yield* (yield* ConversationService).createGroup({
+          title: "g",
+          memberBotIds: [ada.id, bob.id],
+          leadBotId: ada.id,
+        })
+        const gate = yield* Deferred.make<void>()
+        yield* driver.setBehavior(
+          ada.id,
+          gated(new Map([["long", gate]]), () => "ok"),
+        )
+        yield* driver.setBehavior(bob.id, (turn) =>
+          Effect.gen(function* () {
+            yield* messaging.messageBot({ ...turn.tool, callId: "b1" }, { to: "Ada", text: "ping", urgency: "urgent" })
+            yield* turn.say(`${turn.turnId}/m`, "sent")
+            yield* turn.complete()
+          }).pipe(Effect.orDie),
+        )
+        yield* send(group.id, "long")
+        yield* eventually(
+          Effect.map(statuses(group.id), (s) => s[0] === "running"),
+          "running",
+        )
+        yield* send(bob.directConversationId, "go")
+        yield* settled(bob.directConversationId)
+        yield* send(ada.directConversationId, "owner question")
+        yield* Deferred.succeed(gate, undefined)
+        yield* settled(ada.directConversationId)
+        return { ada, handles: (yield* driver.turns).filter((h) => h.bot.id === ada.id) }
+      }),
+      appLayer({ capabilities: { steer: true } }),
+    )
+    expect(out.handles.map((h) => withoutTurnContext(h.input.text).split("\n").at(-1))).toEqual([
+      "[@owner]: long",
+      "owner question",
+      "[Direct message from @Bob]: ping",
+    ])
+  })
+
+  test("the owner's message with an image steers into a running turn of the same conversation", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const driver = yield* TestDriver
+        const attachments = yield* AttachmentService
+        const ada = yield* createBot("Ada")
+        const gate = yield* Deferred.make<void>()
+        yield* driver.setBehavior(
+          ada.id,
+          gated(new Map([["first", gate]]), () => "ok"),
+        )
+        yield* send(ada.directConversationId, "first")
+        yield* eventually(
+          Effect.map(statuses(ada.directConversationId), (s) => s[0] === "running"),
+          "running",
+        )
+        const photo = yield* attachments.upload({ name: "photo.png", mime: "image/png", bytes: png() })
+        const receipt = yield* send(ada.directConversationId, "see this", { attachmentIds: [photo.id] })
+        yield* Deferred.succeed(gate, undefined)
+        yield* settled(ada.directConversationId)
+        return { photo, receipt, steers: yield* driver.steers, turns: yield* turnsOf(ada.directConversationId) }
+      }),
+      appLayer({ capabilities: { steer: true, images: true } }),
+    )
+    expect(out.receipt.disposition).toBe("steered")
+    expect(out.steers).toHaveLength(1)
+    expect(out.steers[0]!.input.text).toStartWith(
+      `see this\n[Attachments: inbox/${out.photo.id}/photo.png (image/png, 5 KB)]`,
+    )
+    expect(out.steers[0]!.input.attachments.map((a) => a.mime)).toEqual(["image/png"])
+    expect(out.turns.map((t) => t.status)).toEqual(["completed"])
   })
 
   test("interrupt is scoped to the conversation: Stop in B cancels B's queued turn, A keeps running", async () => {
