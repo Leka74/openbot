@@ -1,6 +1,6 @@
 // Sidebar (grok-bot-ui.md §4.1): Search + New round buttons, pinned tiles (3 per row), sections with
 // counts and collapse, Bot rows (36 px avatar, name, label chip, preview, unread dot, status),
-// group chats, Unassigned, Hidden Bots, "Needs you" on top (what waits on the owner), and the footer (owner menu + Grok's "Connect apps" pill with
+// group chats, Unassigned, Hidden Bots, the Inbox on top (what waits on the owner), and the footer (owner menu + Grok's "Connect apps" pill with
 // the connected apps' logos; Computers is in the owner menu). Compact mode = 88 px avatar rail. On a phone
 // this is Home (Grok iOS): full width, account / search / new in the header, larger rows with a time
 // column, and a long-press on a row or tile opens its menu as an action sheet.
@@ -505,8 +505,8 @@ function Row({
   )
 }
 
-/** "Needs you" and how many things wait on the owner (`#/inbox`). */
-function NeedsYouEntry({
+/** The Inbox and how many things wait on the owner (`#/inbox`). */
+function InboxEntry({
   count,
   current,
   phone,
@@ -522,15 +522,15 @@ function NeedsYouEntry({
       type="button"
       aria-current={current ? "page" : undefined}
       onClick={onOpen}
-      title={phone ? undefined : `Needs you (${modKey}I)`}
-      data-testid="needs-you"
+      title={phone ? undefined : `Inbox (${modKey}I)`}
+      data-testid="inbox-entry"
       className={cn(
         "flex w-full min-w-0 items-center text-start transition-colors duration-100 hover:bg-hover aria-[current=page]:bg-active",
         phone ? "mt-1 h-12 gap-3 rounded-2xl px-3 active:bg-active" : "mt-0.5 h-9 gap-2.5 rounded-xl px-2.5",
       )}
     >
       <Icon icon={Inbox} size={phone ? "lg" : "md"} className="text-icon-secondary" />
-      <span className={cn("flex-1 truncate text-fg", phone ? "text-[16px]" : "text-base")}>Needs you</span>
+      <span className={cn("flex-1 truncate text-fg", phone ? "text-[16px]" : "text-base")}>Inbox</span>
       {count > 0 && <WaitingCount count={count} />}
     </button>
   )
@@ -815,7 +815,7 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
         </div>
       )}
       <div className={cn("min-h-0 flex-1 overflow-y-auto pb-3 scrollbar-thin", phone ? "px-2.5" : "px-2")}>
-        {!empty && <NeedsYouEntry count={waiting} current={inbox && !phone} phone={phone} onOpen={openInbox} />}
+        {!empty && <InboxEntry count={waiting} current={inbox && !phone} phone={phone} onOpen={openInbox} />}
         {model.pinned.length > 0 && (
           <div
             aria-label="Pinned Bots"
@@ -1068,10 +1068,10 @@ function CompactSidebar({
         <IconButton icon={ChevronRight} label={`Expand sidebar (${modKey}B)`} size={28} onClick={onToggleCompact} />
       </div>
       <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pb-2 scrollbar-thin">
-        <Tooltip content="Needs you" side="right" delay={300}>
+        <Tooltip content="Inbox" side="right" delay={300}>
           <button
             type="button"
-            aria-label="Needs you"
+            aria-label="Inbox"
             aria-current={inbox ? "page" : undefined}
             onClick={onInbox}
             className="relative mb-2 flex size-[54px] items-center justify-center rounded-xl transition-colors hover:bg-hover aria-[current=page]:bg-active"

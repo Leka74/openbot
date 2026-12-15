@@ -1,5 +1,5 @@
-// "Needs you": what waits on the owner across every Bot and group chat, kept live in the roster.
-// Nothing is stored for it: the brain derives the items from what it already has.
+// The Inbox: what waits on the owner across every Bot and group chat, kept live in the roster.
+// The brain derives the items from what it already has; it only stores what the owner marked done.
 import { Schema } from "effect"
 import { withUnknownFallback } from "./base.ts"
 import { RuntimeRequest } from "./runtime-request.ts"

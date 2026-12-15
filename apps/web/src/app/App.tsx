@@ -239,7 +239,7 @@ export function App(): ReactNode {
     return () => window.removeEventListener("hashchange", on)
   }, [select, openSearch, openInbox, nav])
 
-  // Keyboard shortcuts: Cmd/Ctrl+K search, Cmd/Ctrl+I "Needs you", Cmd/Ctrl+F find in the open chat,
+  // Keyboard shortcuts: Cmd/Ctrl+K search, Cmd/Ctrl+I the Inbox, Cmd/Ctrl+F find in the open chat,
   // Cmd/Ctrl+N new chat, Cmd/Ctrl+B compact sidebar, Cmd/Ctrl+, settings, Esc closes the top-most surface (dialogs handle
   // their own Esc first).
   const chatOnScreen = conversationId !== null && search === null && !inbox && !(phone && nav.home)

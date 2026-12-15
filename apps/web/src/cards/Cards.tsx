@@ -53,7 +53,7 @@ import { ScreenPeek } from "../computer/ScreenThumbnail.tsx"
 import { useComputer } from "../computer/useComputer.ts"
 import { useCommand } from "../details/kit.tsx"
 import { useAnswerGate } from "./answerGate.ts"
-import { UiCard } from "./UiCard.tsx"
+import { type NumberedChoice, NumberedChoices, UiCard } from "./UiCard.tsx"
 import { useRespond, useSaveRule } from "./useRespond.ts"
 
 export interface CardViewProps {
@@ -63,7 +63,7 @@ export interface CardViewProps {
   readonly bot?: Bot | undefined
   /** The card's transcript entry (cards answered by entry, e.g. a Slack draft). */
   readonly entryId?: EntryId | undefined
-  /** `document`: laid out flat in "Needs you" (a `show_ui` card; the rest keep their card). */
+  /** `document`: laid out flat in the Inbox, without the title it shows (`show_ui`, approval and form cards). */
   readonly layout?: "card" | "document" | undefined
   readonly className?: string
 }
@@ -189,6 +189,7 @@ function ApprovalCard({
   state,
   request,
   bot,
+  layout,
   className,
 }: CardViewProps & { readonly card: ApprovalModel }): ReactNode {
   const status = statusOf(state, request)
@@ -206,15 +207,52 @@ function ApprovalCard({
   const inFolder = response?.type === "decision" && response.scope === "project-folder"
   const { selectBot } = useSelection()
   const details = useDetailsPane()
-  return (
-    <Card className={className} aria-label={card.title} data-card="approval" data-status={status}>
-      <CardHeader
-        title={card.title}
-        // Raised by the bot's background work (D5.7): which piece of work is asking.
-        subtitle={card.taskTitle ? <span data-testid="card-task">Part of “{card.taskTitle}”</span> : undefined}
-        status={decisionPill(status, decision, inFolder)}
-      />
-      {summary && <CardBody className="ob-md -mt-1 text-base">{renderInline(summary)}</CardBody>}
+  const document = layout === "document"
+  // Raised by the bot's background work (D5.7): which piece of work is asking.
+  const task = card.taskTitle ? <span data-testid="card-task">Part of “{card.taskTitle}”</span> : undefined
+  const choices: Array<NumberedChoice & { readonly response: RuntimeResponse }> = [
+    {
+      id: "allow-once",
+      label: "Allow once",
+      variant: "primary",
+      response: { type: "decision", decision: "allow-once" },
+    },
+  ]
+  if (folder)
+    choices.push({
+      id: "allow-folder",
+      label: `Allow in ${shortFolder(folder)}`,
+      variant: "secondary",
+      title: `Allow this and add ${folder} to ${botName}'s project folders: work there won't ask again`,
+      testId: "allow-in-folder",
+      response: { type: "decision", decision: "allow-once", scope: "project-folder" },
+    })
+  if (offersDecision(request, "allow-always"))
+    choices.push({
+      id: "allow-always",
+      label: "Always allow",
+      variant: "secondary",
+      response: { type: "decision", decision: "allow-always" },
+    })
+  if (offersDecision(request, "allow-session"))
+    choices.push({
+      id: "allow-session",
+      label: "Allow this session",
+      variant: "secondary",
+      response: { type: "decision", decision: "allow-session" },
+    })
+  choices.push({ id: "deny", label: "Deny", variant: "tertiary", response: { type: "decision", decision: "deny" } })
+  const choose = (id: string) => {
+    const choice = choices.find((c) => c.id === id)
+    if (choice) respond(choice.response, choice.id)
+  }
+  const body = (
+    <>
+      {summary && (
+        <CardBody className={document ? "ob-md text-lg text-fg" : "ob-md -mt-1 text-base"}>
+          {renderInline(summary)}
+        </CardBody>
+      )}
       <CardLink className="-mt-1 text-sm" aria-expanded={showFull} onClick={() => setShowFull((v) => !v)}>
         {showFull ? "Hide the full request" : "View the full request"}
       </CardLink>
@@ -257,64 +295,26 @@ function ApprovalCard({
           )}
         </Sheet>
       )}
-      {status === "pending" && (
+      {status === "pending" && document && (
+        <NumberedChoices choices={choices} disabled={busy !== null} loading={busy ?? undefined} onChoose={choose} />
+      )}
+      {status === "pending" && !document && (
         <CardActions>
-          <PillButton
-            variant="primary"
-            size="card"
-            loading={busy === "allow-once"}
-            disabled={busy !== null}
-            onClick={() => respond({ type: "decision", decision: "allow-once" }, "allow-once")}
-          >
-            Allow once
-          </PillButton>
-          {folder && (
+          {choices.map((choice) => (
             <PillButton
-              variant="secondary"
+              key={choice.id}
+              variant={choice.variant}
               size="card"
-              title={`Allow this and add ${folder} to ${botName}'s project folders: work there won't ask again`}
-              data-testid="allow-in-folder"
-              loading={busy === "allow-folder"}
+              className={choice.id === "deny" ? "ms-auto" : undefined}
+              title={choice.title}
+              data-testid={choice.testId}
+              loading={busy === choice.id}
               disabled={busy !== null}
-              onClick={() =>
-                respond({ type: "decision", decision: "allow-once", scope: "project-folder" }, "allow-folder")
-              }
+              onClick={() => choose(choice.id)}
             >
-              Allow in {shortFolder(folder)}
+              {choice.label}
             </PillButton>
-          )}
-          {offersDecision(request, "allow-always") && (
-            <PillButton
-              variant="secondary"
-              size="card"
-              loading={busy === "allow-always"}
-              disabled={busy !== null}
-              onClick={() => respond({ type: "decision", decision: "allow-always" }, "allow-always")}
-            >
-              Always allow
-            </PillButton>
-          )}
-          {offersDecision(request, "allow-session") && (
-            <PillButton
-              variant="secondary"
-              size="card"
-              loading={busy === "allow-session"}
-              disabled={busy !== null}
-              onClick={() => respond({ type: "decision", decision: "allow-session" }, "allow-session")}
-            >
-              Allow this session
-            </PillButton>
-          )}
-          <PillButton
-            variant="tertiary"
-            size="card"
-            className="ms-auto"
-            loading={busy === "deny"}
-            disabled={busy !== null}
-            onClick={() => respond({ type: "decision", decision: "deny" }, "deny")}
-          >
-            Deny
-          </PillButton>
+          ))}
         </CardActions>
       )}
       {status === "resolved" && decision === "allow-always" && (
@@ -381,6 +381,25 @@ function ApprovalCard({
       {status === "expired" && !(suggested && offersDecision(request, "allow-always")) && (
         <p className="text-sm text-fg-secondary">Nobody answered in time, so {botName} skipped this.</p>
       )}
+    </>
+  )
+  // In the Inbox the item's title is the card's: no header, flat in the document.
+  if (document)
+    return (
+      <div
+        className={cn("flex min-w-0 flex-col gap-4", className)}
+        aria-label={card.title}
+        data-card="approval"
+        data-status={status}
+      >
+        {task && <p className="text-lg text-fg-secondary">{task}</p>}
+        {body}
+      </div>
+    )
+  return (
+    <Card className={className} aria-label={card.title} data-card="approval" data-status={status}>
+      <CardHeader title={card.title} subtitle={task} status={decisionPill(status, decision, inFolder)} />
+      {body}
     </Card>
   )
 }
@@ -559,7 +578,20 @@ function QuestionCard({
 
 type FormModel = Extract<CardModel, { type: "form" }>
 
-function FormCard({ card, state, request, className }: CardViewProps & { readonly card: FormModel }): ReactNode {
+const INPUT_TYPES: Partial<Record<string, string>> = { secret: "password", number: "number", date: "date" }
+
+const formSubtitle = (card: FormModel, status: Status): string => {
+  if (status === "pending") return card.description ?? "Secure Form"
+  return status === "resolved" ? "Submitted" : "Closed"
+}
+
+function FormCard({
+  card,
+  state,
+  request,
+  layout,
+  className,
+}: CardViewProps & { readonly card: FormModel }): ReactNode {
   const status = statusOf(state, request)
   const { respond, busy } = useRespond(request?.id ?? card.requestId)
   const [values, setValues] = useState<Record<string, unknown>>({})
@@ -568,6 +600,109 @@ function FormCard({ card, state, request, className }: CardViewProps & { readonl
     [card.fields, values],
   )
   const pending = status === "pending"
+  const document = layout === "document"
+  const fields = pending && (
+    <>
+      <div
+        className={cn("flex flex-col gap-3", !document && "rounded-xl bg-elevated p-3 hairline border-line-quaternary")}
+      >
+        {card.fields.map((f) => {
+          const label = `${f.label}${f.required ? "" : " (optional)"}`
+          const set = (v: unknown) => setValues((s) => ({ ...s, [f.key]: v }))
+          if (f.type === "boolean")
+            return (
+              <label key={f.key} className="flex items-center justify-between gap-3 text-base text-fg">
+                <span>{label}</span>
+                <Switch checked={values[f.key] === true} onCheckedChange={set} label={f.label} />
+              </label>
+            )
+          if (f.type === "text")
+            return (
+              <TextArea
+                key={f.key}
+                label={label}
+                description={f.description}
+                rows={3}
+                value={String(values[f.key] ?? "")}
+                onChange={(e) => set(e.target.value)}
+              />
+            )
+          if (f.type === "select" || f.type === "multiselect")
+            return (
+              <div key={f.key} className="flex flex-col gap-1.5">
+                <span className="text-xs text-fg-secondary">{label}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(f.options ?? []).map((o) => {
+                    const cur = values[f.key]
+                    const on = f.type === "multiselect" ? Array.isArray(cur) && cur.includes(o.label) : cur === o.label
+                    return (
+                      <PillButton
+                        key={o.label}
+                        size="sm"
+                        variant={on ? "primary" : "secondary"}
+                        onClick={() => {
+                          if (f.type === "multiselect") {
+                            const arr = Array.isArray(cur) ? (cur as string[]) : []
+                            set(on ? arr.filter((x) => x !== o.label) : [...arr, o.label])
+                          } else set(o.label)
+                        }}
+                      >
+                        {o.label}
+                      </PillButton>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          return (
+            <TextField
+              key={f.key}
+              label={label}
+              description={f.description}
+              type={INPUT_TYPES[f.type] ?? "text"}
+              value={String(values[f.key] ?? "")}
+              onChange={(e) =>
+                set(f.type === "number" && e.target.value !== "" ? Number(e.target.value) : e.target.value)
+              }
+            />
+          )
+        })}
+      </div>
+      <CardActions>
+        <PillButton
+          variant="primary"
+          size="card"
+          disabled={missing || busy !== null}
+          loading={busy === "submit"}
+          onClick={() => respond({ type: "form", values }, "submit")}
+        >
+          Submit
+        </PillButton>
+        <PillButton
+          variant="tertiary"
+          size="card"
+          className="ms-auto"
+          disabled={busy !== null}
+          onClick={() => respond({ type: "dismiss" }, "skip")}
+        >
+          Skip
+        </PillButton>
+      </CardActions>
+    </>
+  )
+  // In the Inbox the item's title is the form's: no header, flat in the document.
+  if (document)
+    return (
+      <div
+        className={cn("flex min-w-0 flex-col gap-4", className)}
+        aria-label={card.title}
+        data-card="form"
+        data-status={status}
+      >
+        {card.description && <p className="text-lg text-fg-secondary">{card.description}</p>}
+        {fields}
+      </div>
+    )
   return (
     <Card className={className} data-card="form" data-status={status}>
       <div className="flex items-center gap-2.5">
@@ -576,9 +711,7 @@ function FormCard({ card, state, request, className }: CardViewProps & { readonl
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-lg text-fg">{card.title}</div>
-          <div className="text-sm text-fg-secondary">
-            {pending ? (card.description ?? "Secure Form") : status === "resolved" ? "Submitted" : "Closed"}
-          </div>
+          <div className="text-sm text-fg-secondary">{formSubtitle(card, status)}</div>
         </div>
         {status === "resolved" && (
           <StatusPill tone="success" dot>
@@ -587,102 +720,7 @@ function FormCard({ card, state, request, className }: CardViewProps & { readonl
         )}
         {status === "expired" && <StatusPill dot>Expired</StatusPill>}
       </div>
-      {pending && (
-        <>
-          <div className="flex flex-col gap-3 rounded-xl bg-elevated p-3 hairline border-line-quaternary">
-            {card.fields.map((f) => {
-              const label = `${f.label}${f.required ? "" : " (optional)"}`
-              const set = (v: unknown) => setValues((s) => ({ ...s, [f.key]: v }))
-              if (f.type === "boolean")
-                return (
-                  <label key={f.key} className="flex items-center justify-between gap-3 text-base text-fg">
-                    <span>{label}</span>
-                    <Switch checked={values[f.key] === true} onCheckedChange={set} label={f.label} />
-                  </label>
-                )
-              if (f.type === "text")
-                return (
-                  <TextArea
-                    key={f.key}
-                    label={label}
-                    description={f.description}
-                    rows={3}
-                    value={String(values[f.key] ?? "")}
-                    onChange={(e) => set(e.target.value)}
-                  />
-                )
-              if (f.type === "select" || f.type === "multiselect")
-                return (
-                  <div key={f.key} className="flex flex-col gap-1.5">
-                    <span className="text-xs text-fg-secondary">{label}</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(f.options ?? []).map((o) => {
-                        const cur = values[f.key]
-                        const on =
-                          f.type === "multiselect" ? Array.isArray(cur) && cur.includes(o.label) : cur === o.label
-                        return (
-                          <PillButton
-                            key={o.label}
-                            size="sm"
-                            variant={on ? "primary" : "secondary"}
-                            onClick={() => {
-                              if (f.type === "multiselect") {
-                                const arr = Array.isArray(cur) ? (cur as string[]) : []
-                                set(on ? arr.filter((x) => x !== o.label) : [...arr, o.label])
-                              } else set(o.label)
-                            }}
-                          >
-                            {o.label}
-                          </PillButton>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              return (
-                <TextField
-                  key={f.key}
-                  label={label}
-                  description={f.description}
-                  type={
-                    f.type === "secret"
-                      ? "password"
-                      : f.type === "number"
-                        ? "number"
-                        : f.type === "date"
-                          ? "date"
-                          : "text"
-                  }
-                  value={String(values[f.key] ?? "")}
-                  onChange={(e) =>
-                    set(f.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value)
-                  }
-                />
-              )
-            })}
-          </div>
-          <CardActions>
-            <PillButton
-              variant="primary"
-              size="card"
-              disabled={missing || busy !== null}
-              loading={busy === "submit"}
-              onClick={() => respond({ type: "form", values }, "submit")}
-            >
-              Submit
-            </PillButton>
-            <PillButton
-              variant="tertiary"
-              size="card"
-              className="ms-auto"
-              disabled={busy !== null}
-              onClick={() => respond({ type: "dismiss" }, "skip")}
-            >
-              Skip
-            </PillButton>
-          </CardActions>
-        </>
-      )}
+      {fields}
     </Card>
   )
 }

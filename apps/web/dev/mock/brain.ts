@@ -149,6 +149,8 @@ export class MockBrain {
   readonly roster = new RosterReplica()
   readonly convs = new Map<string, ConversationReplica>()
   readonly revisions = new Map<string, number>()
+  /** Inbox items the owner marked done (`inbox.dismiss`). */
+  readonly dismissed = new Set<string>()
   readonly running = new Map<string, Running>()
   readonly queues = new Map<string, Promise<void>>()
   readonly waiters = new Map<string, (r: RuntimeResponse) => void>()
@@ -265,19 +267,26 @@ export class MockBrain {
       this.publishSummary(next.conversationId)
     return next
   }
-  /** "Needs you": a pending card (whose request, if any, is still pending) is an inbox item. */
+  /** The Inbox: a pending card (whose request, if any, is still pending) is an inbox item. */
   syncInbox(conversationId: string, entryId: EntryId) {
     const r = this.conv(conversationId)
     const entry = r.state.entries.get(entryId)
     if (entry?.kind !== "card") return
     const requestId = "requestId" in entry.card ? entry.card.requestId : undefined
     const request = requestId === undefined ? undefined : r.state.requests.get(requestId)
-    if (entry.state.status === "pending" && (request === undefined || request.status === "pending"))
+    const waits = entry.state.status === "pending" && (request === undefined || request.status === "pending")
+    if (!waits) this.dismissed.delete(entry.id)
+    if (waits && !this.dismissed.has(entry.id))
       this.roster.apply({
         type: "inbox.upserted",
         item: { source: "card", id: entry.id, entry, ...(request ? { request } : {}) },
       })
     else if (this.roster.state.inbox.has(entry.id)) this.roster.apply({ type: "inbox.removed", itemId: entry.id })
+  }
+  dismissInboxItem(itemId: string) {
+    if (!this.roster.state.inbox.has(itemId)) return
+    this.dismissed.add(itemId)
+    this.roster.apply({ type: "inbox.removed", itemId })
   }
   putTurn(turn: Turn) {
     this.conv(turn.conversationId).apply({ type: "turn.upserted", turn })
@@ -2305,6 +2314,7 @@ export class MockBrain {
       "slack.sendDraft": ({ entryId, text }) => sync(() => this.answerSlackDraft(entryId, text))(),
       "slack.discardDraft": ({ entryId }) => sync(() => this.answerSlackDraft(entryId, undefined))(),
       "cards.act": ({ entryId, actionId, values }) => sync(() => this.actCard(entryId, actionId, values))(),
+      "inbox.dismiss": ({ itemId }) => sync(() => this.dismissInboxItem(itemId))(),
       "stt.status": () => sync(() => this.advanceSttInstall())(),
       "stt.install": () =>
         sync(() => {

@@ -219,7 +219,7 @@ export interface RosterState {
   readonly notifications: ReadonlyArray<Notification>
   /** Browsers waiting to be allowed to sign in, by code (`signInRequestsOf` drops the expired ones). */
   readonly signIns: ReadonlyMap<string, SignInRequest>
-  /** What waits on the owner ("Needs you"), by item id. */
+  /** What waits on the owner (the Inbox), by item id. */
   readonly inbox: ReadonlyMap<string, InboxItem>
   readonly skippedUnknown: number
 }

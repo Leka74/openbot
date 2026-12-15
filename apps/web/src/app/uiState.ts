@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react"
 import { Atom } from "effect/reactivity"
 import type { BotId, ConversationId, EntryId } from "@openbot/contracts"
-import type { NeedsYouRow, SearchFilters } from "@openbot/app-model"
+import type { ClosedInboxItem, SearchFilters } from "@openbot/app-model"
 import { botsAtom, settingsAtom } from "@openbot/client"
 import { AsyncResult } from "effect/reactivity"
 import type { DetailsTab, SettingsPage } from "../contracts.ts"
@@ -55,26 +55,18 @@ export const searchViewAtom: Atom.Writable<SearchFilters | null> = Atom.make<Sea
   bootRoute.kind === "search" ? bootRoute.filters : null,
 ).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/searchView"))
 
-/** "Needs you" (`#/inbox`): it takes the chat column, like the Search view. */
+/** The Inbox (`#/inbox`): it takes the chat column, like the Search view. */
 export const inboxViewAtom: Atom.Writable<boolean> = Atom.make<boolean>(bootRoute.kind === "inbox").pipe(
   Atom.keepAlive,
   Atom.withLabel("openbot/web/inboxView"),
 )
 
-/** An item that left "Needs you" this session: answered (held for Undo, or sent), marked done, or closed elsewhere. */
-export interface ClosedItem {
-  readonly row: NeedsYouRow
-  /** "Roll out to 100%", "Marked done", "Closed in the chat"… */
-  readonly outcome: string
-  readonly at: number
-}
-
-/** "Closed" in "Needs you", newest first; its items no longer count as needing the owner. Kept for the session. */
-export const inboxClosedAtom: Atom.Writable<ReadonlyMap<string, ClosedItem>> = Atom.make<
-  ReadonlyMap<string, ClosedItem>
+/** "Closed" in the Inbox, newest first; its items no longer count as needing the owner. Kept for the session. */
+export const inboxClosedAtom: Atom.Writable<ReadonlyMap<string, ClosedInboxItem>> = Atom.make<
+  ReadonlyMap<string, ClosedInboxItem>
 >(new Map()).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/inboxClosed"))
 
-/** Items the owner has opened in "Needs you" this session (the rest show an unread dot). */
+/** Items the owner has opened in the Inbox this session (the rest show an unread dot). */
 export const inboxSeenAtom: Atom.Writable<ReadonlySet<string>> = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
   Atom.keepAlive,
   Atom.withLabel("openbot/web/inboxSeen"),
@@ -246,7 +238,7 @@ export const useSelection = () => {
     setSearch(null)
     showHash(conversationId ? chatHash(conversationId) : "#/new", home)
   }, [setSearch, conversationId, home])
-  /** Shows "Needs you" (the selected chat stays selected under it). */
+  /** Shows the Inbox (the selected chat stays selected under it). */
   const openInbox = useCallback(() => {
     setInbox(true)
     setSearch(null)

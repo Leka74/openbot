@@ -26,7 +26,7 @@ export const formatListTime = (ms: number, now: number = Date.now()): string => 
   })
 }
 
-/** "Needs you" rows: "Just now", "6 min ago", "3 h ago", then the list time ("Yesterday", "Mon"). */
+/** Inbox rows: "Just now", "6 min ago", "3 h ago", then the list time ("Yesterday", "Mon"). */
 export const formatAgo = (ms: number, now: number = Date.now()): string => {
   const minutes = Math.floor((now - ms) / 60_000)
   if (minutes < 1) return "Just now"

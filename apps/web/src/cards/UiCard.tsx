@@ -49,7 +49,7 @@ export function UiCardContent({
   readonly pending: boolean
   readonly error?: string | undefined
   readonly onAct: (actionId: string, values: UiValues) => void
-  /** `document`: "Needs you" shows the title itself; the card sits flat and its actions are a numbered list. */
+  /** `document`: the Inbox shows the title itself; the card sits flat and its actions are a numbered list. */
   readonly layout?: "card" | "document" | undefined
   readonly className?: string | undefined
 }): ReactNode {
@@ -116,39 +116,21 @@ export function UiCardContent({
         {blocks}
         {failure}
         {card.actions && card.actions.length > 0 && (
-          <div data-card-actions>
-            <Sheet className="border-line-secondary">
-              {card.actions.map((action, index) => (
-                <OptionRow
-                  key={action.id}
-                  optionKey={String(index + 1)}
-                  data-variant={action.style ?? "secondary"}
-                  data-label={action.label}
-                  disabled={disabled}
-                  selected={answered && state.answer?.actionId === action.id}
-                  className={cn("group min-h-11", action.style === "danger" && "text-danger-fg")}
-                  onClick={() => {
-                    setActionId(action.id)
-                    onAct(action.id, values)
-                  }}
-                  trailing={
-                    <ChoiceTrailing
-                      loading={pending && actionId === action.id}
-                      chosen={answered && state.answer?.actionId === action.id}
-                      primary={action.style === "primary"}
-                    />
-                  }
-                >
-                  <span className="flex flex-wrap items-baseline gap-x-3">
-                    <span className="break-words">{action.label}</span>
-                    {action.style === "primary" && (
-                      <span className="shrink-0 text-sm text-fg-tertiary">recommended</span>
-                    )}
-                  </span>
-                </OptionRow>
-              ))}
-            </Sheet>
-          </div>
+          <NumberedChoices
+            choices={card.actions.map((action) => ({
+              id: action.id,
+              label: action.label,
+              variant: action.style ?? "secondary",
+              recommended: action.style === "primary",
+            }))}
+            disabled={disabled}
+            loading={pending ? actionId : undefined}
+            chosen={answered ? state.answer?.actionId : undefined}
+            onChoose={(choiceId) => {
+              setActionId(choiceId)
+              onAct(choiceId, values)
+            }}
+          />
         )}
       </div>
     )
@@ -215,6 +197,66 @@ export function UiCardContent({
         </div>
       )}
     </Card>
+  )
+}
+
+export interface NumberedChoice {
+  readonly id: string
+  readonly label: string
+  /** The primary one is what Cmd/Ctrl+Enter presses; a danger one reads red. */
+  readonly variant: "primary" | "secondary" | "tertiary" | "danger"
+  /** "recommended" next to the label. */
+  readonly recommended?: boolean | undefined
+  readonly title?: string | undefined
+  readonly testId?: string | undefined
+}
+
+/** A card's choices in the Inbox's document layout, as a numbered list: "1 Roll out to 100%  recommended". */
+export function NumberedChoices({
+  choices,
+  disabled,
+  loading,
+  chosen,
+  onChoose,
+}: {
+  readonly choices: ReadonlyArray<NumberedChoice>
+  readonly disabled: boolean
+  /** The choice on its way. */
+  readonly loading?: string | undefined
+  readonly chosen?: string | undefined
+  readonly onChoose: (id: string) => void
+}): ReactNode {
+  return (
+    <div data-card-actions>
+      <Sheet className="border-line-secondary">
+        {choices.map((choice, index) => (
+          <OptionRow
+            key={choice.id}
+            optionKey={String(index + 1)}
+            title={choice.title}
+            data-variant={choice.variant}
+            data-label={choice.label}
+            data-testid={choice.testId}
+            disabled={disabled}
+            selected={chosen === choice.id}
+            className={cn("group min-h-11", choice.variant === "danger" && "text-danger-fg")}
+            onClick={() => onChoose(choice.id)}
+            trailing={
+              <ChoiceTrailing
+                loading={loading === choice.id}
+                chosen={chosen === choice.id}
+                primary={choice.variant === "primary"}
+              />
+            }
+          >
+            <span className="flex flex-wrap items-baseline gap-x-3">
+              <span className="break-words">{choice.label}</span>
+              {choice.recommended && <span className="shrink-0 text-sm text-fg-tertiary">recommended</span>}
+            </span>
+          </OptionRow>
+        ))}
+      </Sheet>
+    </div>
   )
 }
 

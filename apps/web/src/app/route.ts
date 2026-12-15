@@ -2,7 +2,7 @@
 // - `#/c/<conversationId>`: a chat; `#/c/<conversationId>/e/<entryId>`: that chat at one entry
 //   (a search hit; the link stays while the chat is away from its newest messages);
 // - `#/new`: the new-chat view;
-// - `#/inbox`: "Needs you", what waits on the owner across every chat;
+// - `#/inbox`: the Inbox, what waits on the owner across every chat;
 // - `#/search?q=…&bot=…&chat=…&from=…&date=…&type=…&sort=…`: the Search view, its filters in the
 //   URL so reload and Back restore them (defaults are left out);
 // - anything else (`#/`, settings, computer and device pages read at boot) is "other".

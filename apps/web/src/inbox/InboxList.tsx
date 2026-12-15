@@ -1,21 +1,20 @@
-// "Needs you" list screen: the header, the tabs (Needs you · In progress · Closed), the filter chips
+// The Inbox list screen: the header, the tabs (Needs you · In progress · Closed), the filter chips
 // and one dense row per item; with nothing waiting, "Nothing needs you" and a box to ask any Bot.
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { Bot } from "@openbot/contracts"
 import {
+  type ClosedInboxItem,
   formatAgo,
   type HappeningRow,
   type InboxFilter,
+  type InboxTab,
   type NeedsYouPriority,
   type NeedsYouRow,
 } from "@openbot/app-model"
 import { Avatar, Icon, IconButton, KeyBadge, Menu, MenuItem, PillButton, cn } from "@openbot/ui"
-import type { ClosedItem } from "../app/uiState.ts"
 import { formatElapsed, useNow } from "../details/TasksTab.tsx"
 import { modKey } from "../palette/SearchPalette.tsx"
-
-export type InboxTab = "needs" | "progress" | "closed"
 
 export function ListHeader({
   phone,
@@ -41,7 +40,7 @@ export function ListHeader({
         onClick={onBack}
       />
       {!phone && <IconButton icon={ChevronRight} label="Forward" size={28} disabled={!onForward} onClick={onForward} />}
-      <h1 className={cn("ms-2 font-medium text-fg", phone ? "text-xl" : "text-lg")}>Needs you</h1>
+      <h1 className={cn("ms-2 font-medium text-fg", phone ? "text-xl" : "text-lg")}>Inbox</h1>
     </div>
   )
 }
@@ -69,7 +68,7 @@ export function Tabs({
     { id: "closed", label: "Closed" },
   ]
   const tabList = (
-    <div role="tablist" aria-label="Needs you" className="flex shrink-0 items-stretch gap-6">
+    <div role="tablist" aria-label="Inbox" className="flex shrink-0 items-stretch gap-6">
       {tabs.map((t) => (
         <button
           key={t.id}
@@ -345,10 +344,10 @@ export function ClosedList({
   now,
   onOpen,
 }: {
-  readonly items: ReadonlyArray<ClosedItem>
+  readonly items: ReadonlyArray<ClosedInboxItem>
   readonly phone: boolean
   readonly now: number
-  readonly onOpen: (item: ClosedItem) => void
+  readonly onOpen: (item: ClosedInboxItem) => void
 }): ReactNode {
   if (items.length === 0) return <Quiet>What you answer here shows up in Closed until you close OpenBot.</Quiet>
   return (

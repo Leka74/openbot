@@ -1077,7 +1077,7 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
     )
   }
 
-  // "Needs you": a decision card in the group, a Slack reply drafted for the owner, and work running
+  // The Inbox: a decision card in the group, a Slack reply drafted for the owner, and work running
   {
     const release = ids.release!.bot
     brain.put(

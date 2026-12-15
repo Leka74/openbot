@@ -1,4 +1,4 @@
-// One "Needs you" item, laid out like a document: the ask as the title, what led up to it, the card
+// One Inbox item, laid out like a document: the ask as the title, what led up to it, the card
 // (answered right here), and a Reply box that writes to the Bot in that chat.
 import { useAtomValue } from "@effect/atom-react"
 import {
@@ -68,7 +68,8 @@ export function InboxItem({
   readonly onPressed: (label: string | undefined) => void
 }): ReactNode {
   const card = row.item.entry.card
-  const document = card.type === "ui"
+  // Cards with a document layout lose their header (the title is the item's) and sit flat.
+  const document = card.type === "ui" || card.type === "approval" || card.type === "form"
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     const button = (e.target as HTMLElement).closest("button")
     if (button !== null) onPressed(button.dataset.label ?? button.textContent?.trim())
@@ -186,7 +187,7 @@ function ItemBar({
         <IconButton icon={ChevronLeft} label="Back" size={44} className="-ms-1" onClick={actions.onList} />
       ) : (
         <>
-          <IconButton icon={List} label="Needs you" title="Needs you (Esc)" size={28} onClick={actions.onList} />
+          <IconButton icon={List} label="Inbox" title="Inbox (Esc)" size={28} onClick={actions.onList} />
           <IconButton icon={ChevronLeft} label="Back" size={28} onClick={actions.onList} />
           <IconButton icon={ChevronRight} label="Forward" size={28} disabled />
         </>
@@ -198,7 +199,7 @@ function ItemBar({
         {!phone && (
           <>
             <button type="button" onClick={actions.onList} className="shrink-0 uppercase hover:text-fg">
-              Needs you
+              Inbox
             </button>
             <span aria-hidden>/</span>
           </>

@@ -1,4 +1,4 @@
-// "Needs you" (pure, unit-tested): what waits on the owner across every Bot and group chat, in the
+// The Inbox (pure, unit-tested): what waits on the owner across every Bot and group chat, in the
 // order to answer it, "In progress": the work running right now, and what led up to an ask.
 import type {
   Bot,
@@ -245,3 +245,53 @@ const sameAuthor = (message: MessageEntry, card: TranscriptEntry | undefined): b
   message.author.kind === "bot" &&
   message.author.botId === card.author.botId &&
   (card.turnId === undefined || message.turnId === card.turnId)
+
+export type InboxTab = "needs" | "progress" | "closed"
+
+/** An item that left Needs you this session: answered (held for Undo, or sent), marked done, or closed elsewhere. */
+export interface ClosedInboxItem {
+  readonly row: NeedsYouRow
+  /** "Roll out to 100%", "Marked done", "Closed in its chat"… */
+  readonly outcome: string
+  readonly at: number
+}
+
+export interface InboxTabs {
+  readonly counts: Readonly<Record<InboxTab, number>>
+  /** The chips over the open tab. */
+  readonly filters: ReadonlyArray<InboxFilter>
+  /** The chip in effect: none once its Bot has nothing left in the open tab. */
+  readonly filter: string | undefined
+  /** Needs you without what was closed here, through the chip. */
+  readonly needsYou: ReadonlyArray<NeedsYouRow>
+  readonly happening: ReadonlyArray<HappeningRow>
+  /** Newest first. */
+  readonly closed: ReadonlyArray<ClosedInboxItem>
+}
+
+/** The three tabs' rows and counts, the open tab's filter chips, and the chip applied to every tab. */
+export const inboxTabs = (
+  inbox: InboxModel,
+  closed: ReadonlyMap<string, ClosedInboxItem>,
+  tab: InboxTab,
+  chip: string | undefined,
+): InboxTabs => {
+  const waiting = inbox.needsYou.filter((r) => !closed.has(r.id))
+  const closedItems = [...closed.values()].sort((a, b) => b.at - a.at)
+  const open: Record<InboxTab, ReadonlyArray<{ readonly bot: Bot | undefined }>> = {
+    needs: waiting,
+    progress: inbox.happening,
+    closed: closedItems.map((c) => c.row),
+  }
+  const filters = inboxFilters(open[tab])
+  const filter = filters.some((f) => f.key === chip) ? chip : undefined
+  const shown = (bot: Bot | undefined) => filter === undefined || bot?.id === filter
+  return {
+    counts: { needs: waiting.length, progress: inbox.happening.length, closed: closed.size },
+    filters,
+    filter,
+    needsYou: waiting.filter((r) => shown(r.bot)),
+    happening: inbox.happening.filter((r) => shown(r.bot)),
+    closed: closedItems.filter((c) => shown(c.row.bot)),
+  }
+}
