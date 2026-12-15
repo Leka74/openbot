@@ -1,8 +1,9 @@
 /**
- * "Needs you" screenshots against the dev mock server, desktop (1440×900 @2x) and iPhone (393×852 @3x):
- * the list, a decision open as a document, a Slack draft, moving on after an answer (with Undo), the
- * In progress and Closed tabs, and "Nothing needs you".
- * Along the way it checks that Z takes an answer back and that held answers really reach the brain.
+ * Inbox screenshots against the dev mock server, desktop (1440×900 @2x) and iPhone (393×852 @3x): the
+ * list, a decision, an approval and a form open as documents, a Slack draft, moving on after an answer
+ * (with Undo), Done, the In progress and Closed tabs, and "Nothing needs you".
+ * Along the way it checks that Z takes an answer back, and that held answers and Done really reach
+ * the brain.
  *
  *   bun apps/web/test/shoot-inbox.ts [--dark|--light]   → apps/web/test/screenshots/inbox-*.png
  *
@@ -49,6 +50,7 @@ try {
   })
   await context.addInitScript((t) => localStorage.setItem("openbot.theme", t), theme)
   const page = await context.newPage()
+  page.setDefaultTimeout(15_000)
   await page.goto(`${mock.url}/#/inbox`)
   await page.getByTestId("inbox-list-rows").waitFor()
   await settle(page)
@@ -72,6 +74,25 @@ try {
   await settle(page)
   await save(page, "desktop-slack")
   await page.keyboard.press("Escape")
+  await page.locator("[data-inbox-item]", { hasText: "run a command" }).click()
+  await page.getByTestId("inbox-item").waitFor()
+  await settle(page)
+  await save(page, "desktop-approval")
+  await page.keyboard.press("Escape")
+  await page.locator("[data-inbox-item]", { hasText: "Traveler details" }).click()
+  await page.getByTestId("inbox-item").waitFor()
+  await settle(page)
+  await save(page, "desktop-form")
+  // Done on the form: after its hold it is off the list for good, also after a reload.
+  await page.keyboard.press("e")
+  await page.getByTestId("inbox-flash").filter({ hasText: "Marked done" }).waitFor()
+  await settle(page)
+  await save(page, "desktop-done")
+  await page.getByTestId("inbox-flash").waitFor({ state: "detached", timeout: 8_000 })
+  await page.reload()
+  await page.getByTestId("inbox-list-rows").waitFor()
+  if ((await page.locator("[data-inbox-item]", { hasText: "Traveler details" }).count()) > 0)
+    throw new Error("Done didn't reach the brain: the form is back after a reload")
   await page.locator("[data-inbox-item]").first().click()
   await answerAll(page)
   await page.getByTestId("inbox-empty").waitFor()
@@ -88,7 +109,7 @@ try {
   await save(page, "desktop-empty")
 
   const phone = await openDevice(browser, mock.url, IPHONE, theme)
-  await phone.page.getByTestId("needs-you").tap()
+  await phone.page.getByTestId("inbox-entry").tap()
   await phone.page.getByTestId("inbox-empty").waitFor()
   await settle(phone.page)
   await save(phone.page, "phone-empty")
@@ -102,10 +123,11 @@ const fresh = await startMock(["--fast"])
 const browser2 = await chromium.launch({ executablePath: chromiumPath })
 try {
   const phone = await openDevice(browser2, fresh.url, IPHONE, theme)
-  await phone.page.getByTestId("needs-you").waitFor()
+  phone.page.setDefaultTimeout(15_000)
+  await phone.page.getByTestId("inbox-entry").waitFor()
   await settle(phone.page)
   await save(phone.page, "phone-home")
-  await phone.page.getByTestId("needs-you").tap()
+  await phone.page.getByTestId("inbox-entry").tap()
   await phone.page.getByTestId("inbox-list-rows").waitFor()
   await settle(phone.page)
   await save(phone.page, "phone-list")
@@ -113,6 +135,11 @@ try {
   await phone.page.getByTestId("inbox-item").waitFor()
   await settle(phone.page)
   await save(phone.page, "phone-item")
+  await phone.page.getByRole("button", { name: "Back" }).first().tap()
+  await phone.page.locator("[data-inbox-item]", { hasText: "run a command" }).tap()
+  await phone.page.getByTestId("inbox-item").waitFor()
+  await settle(phone.page)
+  await save(phone.page, "phone-approval")
   await phone.page.getByRole("button", { name: "Back" }).first().tap()
   await phone.page.locator("[data-inbox-item]", { hasText: "Reply to Dana" }).tap()
   await settle(phone.page)

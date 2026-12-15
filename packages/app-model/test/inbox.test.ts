@@ -18,7 +18,7 @@ import {
   type TranscriptEntry,
 } from "@openbot/contracts"
 import { formatAgo } from "../src/format.ts"
-import { askContext, buildInbox, inboxFilters, needsYouRows } from "../src/inbox.ts"
+import { askContext, buildInbox, type ClosedInboxItem, inboxFilters, inboxTabs, needsYouRows } from "../src/inbox.ts"
 
 const bot = (id: string, name: string): Bot =>
   ({ id: id as BotId, name, avatar: defaultBotAvatar(id), directConversationId: `cnv_${id}` }) as unknown as Bot
@@ -208,6 +208,62 @@ describe("inboxFilters", () => {
       ["bot_ada", 2],
       ["bot_rel", 1],
     ])
+  })
+})
+
+describe("inboxTabs", () => {
+  const model = () =>
+    buildInbox(
+      state(
+        [
+          item("ent_1", 1, question),
+          item("ent_2", 2, decision, { conversationId: "cnv_launch" }),
+          item("ent_3", 3, draft),
+          item("ent_4", 4, approval),
+        ],
+        {
+          activities: new Map([
+            [
+              "bot_rel" as BotId,
+              { botId: "bot_rel" as BotId, state: "working", since: 1, conversationId: "cnv_launch" as ConversationId },
+            ],
+          ]),
+        },
+      ),
+    )
+  const closedAs = (rows: ReturnType<typeof model>["needsYou"], id: string, at: number): [string, ClosedInboxItem] => [
+    id,
+    { row: rows.find((r) => r.id === id)!, outcome: "Marked done", at },
+  ]
+
+  test("what was closed here leaves Needs you for Closed, newest first; the counts follow", () => {
+    const inbox = model()
+    const closed = new Map([closedAs(inbox.needsYou, "ent_1", 10), closedAs(inbox.needsYou, "ent_3", 20)])
+    const tabs = inboxTabs(inbox, closed, "needs", undefined)
+    expect(tabs.needsYou.map((r) => r.id)).toEqual(["ent_2", "ent_4"])
+    expect(tabs.closed.map((c) => c.row.id)).toEqual(["ent_3", "ent_1"])
+    expect(tabs.counts).toEqual({ needs: 2, progress: 1, closed: 2 })
+  })
+
+  test("the chips count the open tab; a chip narrows every tab but not the counts", () => {
+    const inbox = model()
+    const closed = new Map([closedAs(inbox.needsYou, "ent_2", 10)])
+    expect(inboxTabs(inbox, closed, "needs", undefined).filters.map((f) => [f.key, f.count])).toEqual([["bot_ada", 3]])
+    expect(inboxTabs(inbox, closed, "closed", undefined).filters.map((f) => [f.key, f.count])).toEqual([["bot_rel", 1]])
+    const ada = inboxTabs(inbox, closed, "needs", "bot_ada")
+    expect(ada.filter).toBe("bot_ada")
+    expect(ada.needsYou.map((r) => r.id)).toEqual(["ent_1", "ent_3", "ent_4"])
+    expect(ada.happening).toEqual([])
+    expect(ada.closed).toEqual([])
+    expect(ada.counts).toEqual({ needs: 3, progress: 1, closed: 1 })
+  })
+
+  test("a chip whose Bot has nothing left in the open tab falls back to All", () => {
+    const inbox = model()
+    const tabs = inboxTabs(inbox, new Map(), "progress", "bot_ada")
+    expect(tabs.filter).toBeUndefined()
+    expect(tabs.happening.map((r) => r.key)).toEqual(["turn:bot_rel"])
+    expect(tabs.needsYou).toHaveLength(4)
   })
 })
 
