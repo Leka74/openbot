@@ -321,12 +321,12 @@ export function App(): ReactNode {
 
   const summary = conversationId ? roster.state.conversations.get(conversationId) : undefined
   // A group's pane shows the group, unless a member bot was asked for (its "Handling…" line → Tasks).
-  const detailsBotId =
-    details.botId !== undefined && summary?.botIds.includes(details.botId)
-      ? details.botId
-      : summary && summary.kind !== "group"
-        ? (summary.botIds[0] as BotId | undefined)
-        : undefined
+  const paneBotId = (): BotId | undefined => {
+    if (details.botId !== undefined && summary?.botIds.includes(details.botId)) return details.botId
+    if (summary && summary.kind !== "group") return summary.botIds[0] as BotId | undefined
+    return undefined
+  }
+  const detailsBotId = paneBotId()
 
   // Onboarding is sticky: once shown it stays until onDone, even after it creates the first Bot. A
   // profile the owner added starts empty instead, with the profile switcher at hand. Until the active
@@ -358,12 +358,13 @@ export function App(): ReactNode {
     )
   }
 
-  const newChatClose = phone ? nav.back : previous ? () => select(previous) : undefined
   const chatColumn = () => {
     if (search !== null) return <SearchView filters={search} onClose={phone ? nav.back : closeSearch} />
     if (inbox) return <InboxView onClose={phone ? nav.back : closeInbox} />
     if (conversationId) return <ChatView key={conversationId} conversationId={conversationId} />
-    return <NewChatView onClose={newChatClose} />
+    if (phone) return <NewChatView onClose={nav.back} />
+    if (previous) return <NewChatView onClose={() => select(previous)} />
+    return <NewChatView />
   }
   return (
     <>
