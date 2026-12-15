@@ -236,9 +236,9 @@ describe("askContext", () => {
       ],
       "ent_card" as EntryId,
     )
-    expect(context.lead.map((m) => m.id)).toEqual(["m5", "m6"])
+    expect(context.lead.map((m) => m.id)).toEqual(["m5", "m6"] as EntryId[])
     expect(context.trigger?.id).toBe("m3" as EntryId)
-    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
+    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"] as EntryId[])
   })
 
   test("only the card's own turn is its lead-in", () => {
@@ -252,8 +252,8 @@ describe("askContext", () => {
       ],
       "ent_card" as EntryId,
     )
-    expect(context.lead.map((m) => m.id)).toEqual(["m3"])
-    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2"])
+    expect(context.lead.map((m) => m.id)).toEqual(["m3"] as EntryId[])
+    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2"] as EntryId[])
   })
 
   test("a card with nothing before it has no context", () => {
