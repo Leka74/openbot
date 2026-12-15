@@ -63,6 +63,8 @@ export interface CardViewProps {
   readonly bot?: Bot | undefined
   /** The card's transcript entry (cards answered by entry, e.g. a Slack draft). */
   readonly entryId?: EntryId | undefined
+  /** `document`: laid out flat in "Needs you" (a `show_ui` card; the rest keep their card). */
+  readonly layout?: "card" | "document" | undefined
   readonly className?: string
 }
 
