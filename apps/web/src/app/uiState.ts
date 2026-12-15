@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react"
 import { Atom } from "effect/reactivity"
 import type { BotId, ConversationId, EntryId } from "@openbot/contracts"
-import type { SearchFilters } from "@openbot/app-model"
+import type { NeedsYouRow, SearchFilters } from "@openbot/app-model"
 import { botsAtom, settingsAtom } from "@openbot/client"
 import { AsyncResult } from "effect/reactivity"
 import type { DetailsTab, SettingsPage } from "../contracts.ts"
@@ -61,10 +61,24 @@ export const inboxViewAtom: Atom.Writable<boolean> = Atom.make<boolean>(bootRout
   Atom.withLabel("openbot/web/inboxView"),
 )
 
-/** Items answered in "Needs you" whose answer is held (Z undoes it) or on its way: hidden until the roster drops them. */
-export const inboxAnsweredAtom: Atom.Writable<ReadonlySet<string>> = Atom.make<ReadonlySet<string>>(
-  new Set<string>(),
-).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/inboxAnswered"))
+/** An item that left "Needs you" this session: answered (held for Undo, or sent), marked done, or closed elsewhere. */
+export interface ClosedItem {
+  readonly row: NeedsYouRow
+  /** "Roll out to 100%", "Marked done", "Closed in the chat"… */
+  readonly outcome: string
+  readonly at: number
+}
+
+/** "Closed" in "Needs you", newest first; its items no longer count as needing the owner. Kept for the session. */
+export const inboxClosedAtom: Atom.Writable<ReadonlyMap<string, ClosedItem>> = Atom.make<
+  ReadonlyMap<string, ClosedItem>
+>(new Map()).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/inboxClosed"))
+
+/** Items the owner has opened in "Needs you" this session (the rest show an unread dot). */
+export const inboxSeenAtom: Atom.Writable<ReadonlySet<string>> = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("openbot/web/inboxSeen"),
+)
 
 /** The in-chat Find bar (Cmd/Ctrl+F) of one chat; `nonce` refocuses it when asked again. */
 export const findBarAtom: Atom.Writable<{ readonly conversationId: ConversationId; readonly nonce: number } | null> =

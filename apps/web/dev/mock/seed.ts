@@ -525,7 +525,7 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
         cwd: "~/builds",
       },
       suggestedRule: { surface: "shell", match: { commandPrefix: "tar czf ~/archive" } },
-      blocking: false,
+      blocking: true,
       at: at(3),
     })
     brain.put(a.entry)
@@ -1081,6 +1081,14 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
   {
     const release = ids.release!.bot
     brain.put(
+      brain.message(
+        "cnv_launch",
+        botAuthor(release),
+        "2.0.22 has been at 10% for 26 hours. Crash-free sessions held at 99.3% and no new crash clusters showed up. Roll it out to everyone?",
+        at(34),
+      ),
+    )
+    brain.put(
       brain.card(
         "cnv_launch",
         release,
@@ -1106,7 +1114,7 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
           ],
         },
         { status: "pending" },
-        at(34),
+        at(34, 5),
       ),
     )
     brain.updateConversation("cnv_launch", { lastActivityAt: at(34) }, "Release Engineer: Roll 2.0.22 out to everyone?")
@@ -1122,6 +1130,14 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
       ),
     )
     brain.put(
+      brain.message(
+        sales.conv,
+        botAuthor(sales.bot),
+        "Here's a reply for Dana: the pilot can start on the 9th, with SSO set up before then.",
+        at(21),
+      ),
+    )
+    brain.put(
       brain.card(
         sales.conv,
         sales.bot,
@@ -1133,7 +1149,7 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
           text: "Hi Dana, yes, we can start the pilot on the 9th. I'll send the onboarding checklist today so your team can set up SSO before then. Does a 30-minute kickoff on Tuesday at 10 work?",
         },
         { status: "pending" },
-        at(21),
+        at(21, 5),
       ),
     )
     brain.updateConversation(sales.conv, { lastActivityAt: at(21) }, "Drafted a Slack reply to Dana Whitfield")
