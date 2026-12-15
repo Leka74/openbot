@@ -13,6 +13,9 @@ import {
   Monitor,
   ShieldCheck,
   TriangleAlert,
+  UserRound,
+  UsersRound,
+  type LucideIcon,
 } from "lucide-react"
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import type {
@@ -920,6 +923,12 @@ function RoutineCard({ card, className }: CardViewProps & { readonly card: Routi
 
 type SlackDraftModel = Extract<CardModel, { type: "slack-draft" }>
 
+/** "#general" is a channel; anything else is a person ("Alice Smith") or a group DM ("Alice, Bob"). */
+const slackTargetIcon = (to: string): LucideIcon => {
+  if (to.startsWith("#")) return Hash
+  return to.includes(",") ? UsersRound : UserRound
+}
+
 /**
  * "Slack message" (a Bot's `slack_draft`, D3.4; Grok's Slack draft card): Workspace, To, Thread,
  * then the message, editable while pending, and the files it carries (previewed like a chat's).
@@ -957,7 +966,7 @@ function SlackDraftCard({
         title="Slack message"
         icon={
           <span className="inline-flex size-9 items-center justify-center rounded-xl bg-elevated hairline border-line-tertiary">
-            <Icon icon={Hash} size="lg" className="text-icon-secondary" />
+            <Icon icon={slackTargetIcon(card.to)} size="lg" className="text-icon-secondary" />
           </span>
         }
         status={pill}
