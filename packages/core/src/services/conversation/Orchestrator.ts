@@ -729,6 +729,7 @@ const makeOrchestrator = (options: RunnerOptions) =>
             entry: entry as KnownTranscriptEntry,
           })
           touched.add(entry.conversationId)
+          if (entry.kind === "card") yield* store.withEntryLock(store.syncInbox(entry.id))
         }
         for (const conversationId of touched) yield* store.publishSummary(conversationId)
         const now = yield* Clock.currentTimeMillis

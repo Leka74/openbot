@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { EntryId, KnownRosterChange, KnownRosterStreamItem, RequestId, RuntimeRequest } from "@openbot/contracts"
 import { Effect, Stream } from "effect"
-import { ConversationService, InboxRepo, LiveHub } from "../../src/ports/index.ts"
+import { BootRecovery, ConversationService, InboxRepo, LiveHub, Orchestrator } from "../../src/ports/index.ts"
 import { makeRequest, runTest } from "../../src/testing/index.ts"
 import { appLayer, collect, createBot, eventually } from "./helpers.ts"
 
@@ -196,5 +196,48 @@ describe("the inbox", () => {
     expect(out.answered).toBeUndefined()
     // the card still waits in its chat, so the chat keeps needing the owner
     expect(out.stillPending).toBe(2)
+  })
+
+  test("a client resuming after a restart sees the expired approvals leave, and their dismissals go", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const conversations = yield* ConversationService
+        const hub = yield* LiveHub
+        const inbox = yield* InboxRepo
+        const { ada, dm, approvalId, decisionId } = yield* seed
+        const requestId = "req_migrate" as RequestId
+        const migrateId = "ent_migrate" as EntryId
+        yield* conversations.upsertRequest(
+          makeRequest({ id: requestId, conversationId: dm, botId: ada.id, cardEntryId: migrateId }),
+        )
+        yield* conversations.appendEntry({
+          id: migrateId,
+          kind: "card",
+          conversationId: dm,
+          author: { kind: "bot", botId: ada.id },
+          card: { type: "approval", requestId, title: "Run migrate.sh", command: "./migrate.sh" },
+          state: { status: "pending" },
+        })
+        yield* conversations.dismissInboxItem(approvalId)
+        const [first] = yield* Stream.runCollect(hub.subscribeRoster({}).pipe(Stream.take(1)))
+        if (first?.kind !== "snapshot") throw new Error("expected a snapshot")
+        // the brain restarts: its pending requests expire, with their cards
+        yield* (yield* Orchestrator).recover(yield* (yield* BootRecovery).run)
+        const resumed = yield* Stream.runCollect(
+          hub.subscribeRoster({ after: first.cursor }).pipe(Stream.takeUntil((i) => i.kind === "synchronized")),
+        )
+        return {
+          resumed: marks(resumed).sort(),
+          expected: [`-${approvalId}`, `-${migrateId}`].sort(),
+          dismissed: [...(yield* inbox.dismissed([approvalId]))],
+          after: (yield* snapshotInbox).map((i) => i.id),
+          decisionId,
+        }
+      }),
+      appLayer(),
+    )
+    expect(out.resumed).toEqual(out.expected)
+    expect(out.dismissed).toEqual([])
+    expect(out.after).toEqual([out.decisionId])
   })
 })
