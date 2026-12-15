@@ -42,7 +42,15 @@ import { NodeFiles } from "../../ports/NodeFiles.ts"
 import { Notifier } from "../../ports/Notifier.ts"
 import type { BootRecoveryReport } from "../../ports/Persistence.ts"
 import { PlacementService } from "../../ports/Placement.ts"
-import { BotRepo, ConversationRepo, EntryRepo, type ReplicaLog, RequestRepo, TurnRepo } from "../../ports/repos.ts"
+import {
+  BotRepo,
+  ConversationRepo,
+  EntryRepo,
+  type InboxRepo,
+  type ReplicaLog,
+  RequestRepo,
+  TurnRepo,
+} from "../../ports/repos.ts"
 import {
   ApprovalService,
   BackgroundTasks,
@@ -864,6 +872,7 @@ export const makeOrchestratorLayer = (
   | ConversationRepo
   | EntryRepo
   | RequestRepo
+  | InboxRepo
   | TurnRepo
   | ReplicaLog
   | AttachmentStore

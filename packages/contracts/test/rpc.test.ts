@@ -122,6 +122,7 @@ const V1_RPCS = [
   "slack.sendDraft",
   "slack.discardDraft",
   "cards.act",
+  "inbox.dismiss",
   "stt.status",
   "stt.install",
   "stt.remove",

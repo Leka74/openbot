@@ -16,14 +16,16 @@ import {
   ConversationRepo,
   conversationReplicaKey,
   EntryRepo,
+  InboxRepo,
   ReplicaLog,
   RequestRepo,
   TurnRepo,
 } from "../../../ports/repos.ts"
 import { LiveHub } from "../../../ports/services.ts"
+import { waitingItem } from "./inboxItems.ts"
 import { summarize } from "./summary.ts"
 import { compact, orDie, required } from "./util.ts"
-import type { NotFound } from "@openbot/contracts"
+import type { NotFound, OwnerProfileId } from "@openbot/contracts"
 
 export class ConversationStore extends Context.Service<
   ConversationStore,
@@ -48,6 +50,13 @@ export class ConversationStore extends Context.Service<
     readonly remove: (id: ConversationId) => Effect.Effect<void>
     /** Serializes transcript entry read-modify-writes. */
     readonly withEntryLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+    /**
+     * Publishes the inbox item of a card as it is now (under `withEntryLock`): `inbox.upserted` while it
+     * waits on the owner (unless dismissed), else `inbox.removed`. A missing entry publishes nothing.
+     */
+    readonly syncInbox: (entryId: EntryId) => Effect.Effect<void>
+    /** Publishes `inbox.removed` for items of a chat (answered, dismissed or deleted). */
+    readonly publishInboxRemoved: (id: ConversationId, itemIds: ReadonlyArray<string>) => Effect.Effect<void>
   }
 >()("openbot/core/internal/ConversationStore") {}
 
@@ -56,7 +65,7 @@ const stable = (value: unknown): string => JSON.stringify(value)
 export const ConversationStoreLive: Layer.Layer<
   ConversationStore,
   never,
-  LiveHub | ConversationRepo | EntryRepo | RequestRepo | TurnRepo | ReplicaLog | BotRepo
+  LiveHub | ConversationRepo | EntryRepo | RequestRepo | InboxRepo | TurnRepo | ReplicaLog | BotRepo
 > = Layer.effect(
   ConversationStore,
   Effect.gen(function* () {
@@ -65,6 +74,7 @@ export const ConversationStoreLive: Layer.Layer<
     const bots = yield* BotRepo
     const entries = yield* EntryRepo
     const requests = yield* RequestRepo
+    const inbox = yield* InboxRepo
     const turns = yield* TurnRepo
     const replicas = yield* ReplicaLog
     const repos = yield* Effect.context<EntryRepo | RequestRepo | TurnRepo>()
@@ -82,6 +92,24 @@ export const ConversationStoreLive: Layer.Layer<
       })
 
     const get = (id: ConversationId) => required(conversations.get(id), "conversation", id)
+
+    const profileOf = (id: ConversationId) =>
+      Effect.flatMap(orDie(conversations.members(id)), ([member]) =>
+        member === undefined
+          ? Effect.succeed(Option.none<OwnerProfileId>())
+          : Effect.map(
+              orDie(bots.get(member)),
+              Option.map((bot) => bot.ownerProfileId),
+            ),
+      )
+
+    const publishInboxRemoved = (id: ConversationId, itemIds: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        if (itemIds.length === 0) return
+        const profile = yield* profileOf(id)
+        if (Option.isNone(profile)) return
+        for (const itemId of itemIds) yield* hub.publishRoster({ type: "inbox.removed", itemId }, profile.value)
+      })
 
     return ConversationStore.of({
       get,
@@ -112,6 +140,9 @@ export const ConversationStoreLive: Layer.Layer<
       remove: (id) =>
         Effect.gen(function* () {
           const [member] = yield* orDie(conversations.members(id))
+          const waiting = (yield* orDie(entries.listPendingCards(id))).map((e) => e.id)
+          yield* publishInboxRemoved(id, waiting)
+          yield* orDie(inbox.forget(waiting))
           // Entries first (paged from the tail), then turns, requests, the replica log and the record.
           for (;;) {
             const page = yield* orDie(entries.page({ conversationId: id, limit: 500 }))
@@ -131,6 +162,19 @@ export const ConversationStoreLive: Layer.Layer<
           }
         }),
       withEntryLock: (effect) => entryLock.withPermits(1)(effect),
+      syncInbox: (entryId) =>
+        Effect.gen(function* () {
+          const entry = yield* orDie(entries.get(entryId))
+          if (Option.isNone(entry) || entry.value.kind !== "card") return
+          const item = yield* Effect.provide(waitingItem(entry.value), repos)
+          if (Option.isNone(item)) {
+            yield* orDie(inbox.forget([entryId]))
+            return yield* publishInboxRemoved(entry.value.conversationId, [entryId])
+          }
+          if ((yield* orDie(inbox.dismissed([entryId]))).has(entryId)) return
+          yield* hub.publishRoster({ type: "inbox.upserted", item: item.value })
+        }),
+      publishInboxRemoved,
     })
   }),
 )

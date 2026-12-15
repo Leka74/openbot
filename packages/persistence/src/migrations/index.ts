@@ -10,7 +10,7 @@ import BackgroundTasks from "./0003_background_tasks.ts"
 import MessageSearch from "./0004_message_search.ts"
 import OwnerProfiles from "./0005_owner_profiles.ts"
 import HeldNotifications from "./0006_held_notifications.ts"
-import PendingCards from "./0007_pending_cards.ts"
+import Inbox from "./0007_inbox.ts"
 
 export const migrations = {
   "0001_initial": Initial,
@@ -19,7 +19,7 @@ export const migrations = {
   "0004_message_search": MessageSearch,
   "0005_owner_profiles": OwnerProfiles,
   "0006_held_notifications": HeldNotifications,
-  "0007_pending_cards": PendingCards,
+  "0007_inbox": Inbox,
 } as const
 
 export const migrationLoader = SqliteMigrator.fromRecord(migrations)

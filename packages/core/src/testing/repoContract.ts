@@ -31,6 +31,7 @@ import {
   conversationReplicaKey,
   ConversationRepo,
   EntryRepo,
+  InboxRepo,
   NodeRepo,
   type NodeRecord,
   REPLICA_LOG_WINDOW,
@@ -427,6 +428,21 @@ export const repoContractCases: ReadonlyArray<RepoContractCase> = [
       const answered = yield* some(yield* repo.get(entryId("ent_p2")), "ent_p2")
       if (answered.kind === "card") yield* repo.upsert({ ...answered, revision: 1, state: { status: "dismissed" } })
       yield* equal(ids(yield* repo.listPendingCards(a)), [], "answered")
+    }),
+  ),
+
+  contractCase(
+    "InboxRepo: a dismissal is kept once, until forgotten",
+    Effect.gen(function* () {
+      const repo = yield* InboxRepo
+      yield* equal([...(yield* repo.dismissed([]))], [], "nothing asked")
+      yield* repo.dismiss("ent_a", 1)
+      yield* repo.dismiss("ent_a", 2)
+      yield* repo.dismiss("ent_b", 3)
+      yield* equal([...(yield* repo.dismissed(["ent_a", "ent_c"]))], ["ent_a"], "dismissed")
+      yield* repo.forget(["ent_a", "ent_c"])
+      yield* repo.forget([])
+      yield* equal([...(yield* repo.dismissed(["ent_a", "ent_b"]))], ["ent_b"], "forgotten")
     }),
   ),
 

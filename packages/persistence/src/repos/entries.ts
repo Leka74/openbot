@@ -226,7 +226,7 @@ export const makeSqlEntryRepo = Effect.gen(function* () {
         repoOp("EntryRepo.listByTurn"),
       ),
 
-    // The filter matches the partial index `entries_pending_cards` (migration 0007) word for word.
+    // The filter matches the partial index `entries_pending_cards` (migration 0007_inbox) word for word.
     listPendingCards: (conversationId) =>
       sql<EntryRow>`SELECT id, created_at, payload_json FROM entries
         WHERE kind = 'card' AND json_extract(payload_json, '$.state.status') = 'pending'

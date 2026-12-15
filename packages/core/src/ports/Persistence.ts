@@ -23,6 +23,7 @@ import {
   type BotRepo,
   type ConversationRepo,
   EntryRepo,
+  type InboxRepo,
   type NodeRepo,
   type ReplicaLog,
   RequestRepo,
@@ -44,6 +45,7 @@ export type RepositoryPorts =
   | EntryRepo
   | SearchRepo
   | RequestRepo
+  | InboxRepo
   | TurnRepo
   | TaskRepo
   | RoutineRepo

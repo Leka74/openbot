@@ -98,6 +98,7 @@ export const COMMAND_INVALIDATES: Partial<Record<CommandTag, ReadonlyArray<React
   "slack.sendDraft": [],
   "slack.discardDraft": [],
   "cards.act": [],
+  "inbox.dismiss": [],
   "stt.install": [Keys.stt],
   "stt.remove": [Keys.stt],
   "voice.install": [Keys.voice],

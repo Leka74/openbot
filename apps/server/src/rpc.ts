@@ -446,6 +446,7 @@ export const RpcHandlersLive = OpenBotRpcs.toLayer(
         "slack.sendDraft": ({ entryId, text }) => owner("slack.sendDraft", slackDrafts.send({ entryId, text })),
         "slack.discardDraft": ({ entryId }) => owner("slack.discardDraft", slackDrafts.discard(entryId)),
         "cards.act": (input) => owner("cards.act", uiCards.act(input)),
+        "inbox.dismiss": ({ itemId }) => owner("inbox.dismiss", conversations.dismissInboxItem(itemId)),
 
         "stt.status": () => owner("stt.status", speech.status),
         "stt.install": () => owner("stt.install", speech.install),

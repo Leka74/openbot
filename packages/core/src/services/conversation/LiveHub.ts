@@ -10,6 +10,8 @@
  * - `resetConversation` starts a new epoch; live subscribers get `reset`, a fresh snapshot and
  *   `synchronized`.
  * - Activities are in memory only (roster snapshot + `activity.updated`).
+ * - The roster snapshot carries the profile's inbox (what waits on the owner); ConversationService
+ *   keeps it live with `inbox.upserted` / `inbox.removed`.
  * - `NodeDirectory.changes` is forwarded to the roster for the lifetime of the layer.
  * - Every owner profile has its own roster replica. A change goes to the roster of the profile it
  *   belongs to (its Bot's, or the one a removal names); what every profile shares (computers,
@@ -38,6 +40,7 @@ import {
   ConversationRepo,
   conversationReplicaKey,
   EntryRepo,
+  InboxRepo,
   readSettings,
   type ReplicaChange,
   type ReplicaKey,
@@ -52,6 +55,7 @@ import {
 } from "../../ports/repos.ts"
 import { LiveHub, SignInRequests } from "../../ports/services.ts"
 import { rosterTasks } from "./BackgroundTasks.ts"
+import { inboxItems } from "./internal/inboxItems.ts"
 import { summarize, visiblePage } from "./internal/summary.ts"
 import { cardRequestId, orDie, required } from "./internal/util.ts"
 import { hasMemberIn } from "../profiles/lookup.ts"
@@ -83,6 +87,7 @@ export const LiveHubLive: Layer.Layer<
   | ConversationRepo
   | EntryRepo
   | RequestRepo
+  | InboxRepo
   | TurnRepo
   | BotRepo
   | SectionRepo
@@ -105,7 +110,7 @@ export const LiveHubLive: Layer.Layer<
     const profiles = yield* OwnerProfiles
     const ids = yield* IdGen
     const signInRequests = yield* Effect.serviceOption(SignInRequests)
-    const repos = yield* Effect.context<EntryRepo | RequestRepo | SettingsRepo | TurnRepo>()
+    const repos = yield* Effect.context<EntryRepo | RequestRepo | InboxRepo | SettingsRepo | TurnRepo>()
 
     const lock = yield* Semaphore.make(1)
     const heads = new Map<ReplicaKey, StreamCursor>()
@@ -289,6 +294,7 @@ export const LiveHubLive: Layer.Layer<
         const settings = yield* Effect.provide(orDie(readSettings(profileId)), repos)
         const tasks = (yield* orDie(rosterTasks(taskRepo))).filter((t) => botIds.has(t.botId))
         const signIns = Option.isSome(signInRequests) ? signInRequests.value.list(Date.now()) : []
+        const inbox = yield* Effect.provide(inboxItems(new Set(allConversations.map((c) => c.id))), repos)
         const item: KnownRosterStreamItem = {
           kind: "snapshot",
           cursor,
@@ -300,6 +306,7 @@ export const LiveHubLive: Layer.Layer<
           settings,
           tasks,
           ...(signIns.length > 0 ? { signIns } : {}),
+          inbox,
         }
         return item
       })

@@ -25,6 +25,7 @@ import {
   type EntryPageAfter,
   EntryRepo,
   type EntryPosition,
+  InboxRepo,
   ReplicaLog,
   RequestRepo,
   SettingsRepo,
@@ -32,6 +33,7 @@ import {
 } from "../../ports/repos.ts"
 import { ConversationService, type EntryDraft, LiveHub } from "../../ports/services.ts"
 import { ConversationStore, ConversationStoreLive } from "./internal/ConversationStore.ts"
+import { isPendingCard } from "./internal/inboxItems.ts"
 import { summarize, visiblePage, visiblePageAfter } from "./internal/summary.ts"
 import { cardRequestId, compact, isHousekeeping, orDie, required } from "./internal/util.ts"
 import { currentProfileId } from "../../ports/Profiles.ts"
@@ -89,7 +91,16 @@ export const groupTitleFor = (names: ReadonlyArray<string>): string =>
 export const ConversationServiceLive: Layer.Layer<
   ConversationService,
   never,
-  LiveHub | ConversationRepo | EntryRepo | RequestRepo | TurnRepo | ReplicaLog | BotRepo | SettingsRepo | IdGen
+  | LiveHub
+  | ConversationRepo
+  | EntryRepo
+  | RequestRepo
+  | InboxRepo
+  | TurnRepo
+  | ReplicaLog
+  | BotRepo
+  | SettingsRepo
+  | IdGen
 > = Layer.effect(
   ConversationService,
   Effect.gen(function* () {
@@ -98,6 +109,7 @@ export const ConversationServiceLive: Layer.Layer<
     const conversations = yield* ConversationRepo
     const entries = yield* EntryRepo
     const requests = yield* RequestRepo
+    const inbox = yield* InboxRepo
     const bots = yield* BotRepo
     const settings = yield* SettingsRepo
     const ids = yield* IdGen
@@ -127,6 +139,7 @@ export const ConversationServiceLive: Layer.Layer<
       const outcome = yield* orDie(entries.upsert(entry))
       if (!outcome.applied) return outcome.current
       yield* publishEntry(outcome.value)
+      if (isPendingCard(entry)) yield* store.withEntryLock(store.syncInbox(entry.id))
       if (touchesConversation(entry) && !(yield* inVoiceTurn(entry)))
         yield* Effect.ignore(store.update(conversation.id, (c) => bumpForEntry(c, entry)))
       return outcome.value
@@ -161,6 +174,7 @@ export const ConversationServiceLive: Layer.Layer<
             (before.kind === "card" && next.kind === "card" && before.state.status !== next.state.status)
           )
             yield* store.publishSummary(before.conversationId)
+          if (isPendingCard(before) || isPendingCard(next)) yield* store.syncInbox(next.id)
           return outcome.value
         }),
       )
@@ -616,6 +630,10 @@ export const ConversationServiceLive: Layer.Layer<
               reason: "retracted",
             })
             yield* store.publishSummary(current.value.conversationId)
+            if (isPendingCard(current.value)) {
+              yield* orDie(inbox.forget([entryId]))
+              yield* store.publishInboxRemoved(current.value.conversationId, [entryId])
+            }
           }),
         )
       }),
@@ -647,6 +665,17 @@ export const ConversationServiceLive: Layer.Layer<
         yield* orDie(requests.upsert(value))
         yield* hub.publishConversation(value.conversationId, { type: "request.upserted", request: value })
         yield* store.publishSummary(value.conversationId)
+        yield* store.withEntryLock(store.syncInbox(value.cardEntryId))
+      }),
+      dismissInboxItem: Effect.fn("ConversationService.dismissInboxItem")(function* (itemId: string) {
+        const entry = yield* orDie(entries.get(itemId as EntryId))
+        if (Option.isNone(entry) || entry.value.kind !== "card") {
+          return yield* new NotFound({ entity: "inbox item", id: itemId })
+        }
+        // Answered meanwhile: it already left the inbox.
+        if (!isPendingCard(entry.value)) return
+        yield* orDie(inbox.dismiss(itemId, yield* Clock.currentTimeMillis))
+        yield* store.publishInboxRemoved(entry.value.conversationId, [itemId])
       }),
       createRoutineRunConversation: Effect.fn("ConversationService.createRoutineRunConversation")(function* (input) {
         yield* required(bots.get(input.botId), "bot", input.botId)

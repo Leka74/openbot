@@ -56,6 +56,7 @@ import {
   type EntryPageAfter,
   EntryRepo,
   type ExchangeSlice,
+  InboxRepo,
   type BotSessionRecord,
   type NodeRecord,
   NodeRepo,
@@ -329,6 +330,24 @@ export const makeMemoryRequestRepo = () =>
       deleteByConversation: (conversationId) =>
         Effect.sync(() => {
           for (const [id, request] of requests) if (request.conversationId === conversationId) requests.delete(id)
+        }),
+    })
+  })
+
+// ============================================================================ inbox
+
+export const makeMemoryInboxRepo = () =>
+  Effect.sync(() => {
+    const dismissals = new Map<string, number>()
+    return InboxRepo.of({
+      dismiss: (itemId, at) =>
+        Effect.sync(() => {
+          if (!dismissals.has(itemId)) dismissals.set(itemId, at)
+        }),
+      dismissed: (itemIds) => Effect.sync(() => new Set(itemIds.filter((id) => dismissals.has(id)))),
+      forget: (itemIds) =>
+        Effect.sync(() => {
+          for (const id of itemIds) dismissals.delete(id)
         }),
     })
   })
@@ -717,6 +736,7 @@ export const MemorySectionRepo = Layer.effect(SectionRepo, makeMemorySectionRepo
 export const MemoryConversationRepo = Layer.effect(ConversationRepo, makeMemoryConversationRepo())
 export const MemoryEntryRepo = Layer.effect(EntryRepo, makeMemoryEntryRepo())
 export const MemoryRequestRepo = Layer.effect(RequestRepo, makeMemoryRequestRepo())
+export const MemoryInboxRepo = Layer.effect(InboxRepo, makeMemoryInboxRepo())
 export const MemoryTurnRepo = Layer.effect(TurnRepo, makeMemoryTurnRepo())
 export const MemoryTaskRepo = Layer.effect(TaskRepo, makeMemoryTaskRepo())
 /**
