@@ -1,5 +1,5 @@
 // "Needs you" (pure, unit-tested): what waits on the owner across every Bot and group chat, in the
-// order to answer it, and "What's happening": the work running right now.
+// order to answer it, "In progress": the work running right now, and what led up to an ask.
 import type {
   Bot,
   BotId,
@@ -9,9 +9,14 @@ import type {
   KnownCard,
   KnownInboxItem,
   RosterState,
+  TranscriptEntry,
+  TranscriptEntryOf,
 } from "@openbot/contracts"
 
 export type NeedsYouKind = "approval" | "question" | "form" | "secret" | "takeover" | "decision" | "slack-draft"
+
+/** high: a Bot's turn is stopped until the owner answers; medium: a Bot asked; low: a card waits (a decision, a draft). */
+export type NeedsYouPriority = "high" | "medium" | "low"
 
 export interface NeedsYouRow {
   readonly id: string
@@ -29,6 +34,7 @@ export interface NeedsYouRow {
   readonly at: number
   /** A turn is stopped until the owner answers. */
   readonly blocking: boolean
+  readonly priority: NeedsYouPriority
 }
 
 export interface HappeningRow {
@@ -83,6 +89,11 @@ const describe = (card: KnownCard): { readonly title: string; readonly preview: 
   }
 }
 
+const priorityOf = (request: KnownInboxItem["request"]): NeedsYouPriority => {
+  if (request === undefined) return "low"
+  return request.blocking ? "high" : "medium"
+}
+
 const whereIn = (summary: ConversationSummary | undefined): string | undefined =>
   summary === undefined || summary.kind === "direct" ? undefined : summary.title
 
@@ -107,6 +118,7 @@ const needsYouRow = (
     where: whereIn(state.conversations.get(entry.conversationId)),
     at: entry.createdAt,
     blocking: request?.blocking === true,
+    priority: priorityOf(request),
   }
 }
 
@@ -178,3 +190,58 @@ export const buildInbox = (
   state: Pick<RosterState, "bots" | "conversations" | "activities" | "tasks" | "inbox">,
   later: ReadonlyArray<string> = [],
 ): InboxModel => ({ needsYou: needsYouRows(state, later), happening: happeningRows(state) })
+
+export interface InboxFilter {
+  /** A Bot's id; later a source such as Slack or Gmail. */
+  readonly key: string
+  readonly bot: Bot | undefined
+  readonly count: number
+}
+
+/** The filter chips over a list: one per Bot with something in it, the most first. */
+export const inboxFilters = (rows: ReadonlyArray<{ readonly bot: Bot | undefined }>): ReadonlyArray<InboxFilter> => {
+  const byKey = new Map<string, InboxFilter>()
+  for (const row of rows) {
+    if (row.bot === undefined) continue
+    const known = byKey.get(row.bot.id)
+    byKey.set(row.bot.id, { key: row.bot.id, bot: row.bot, count: (known?.count ?? 0) + 1 })
+  }
+  return [...byKey.values()].sort((a, b) => b.count - a.count || a.bot!.name.localeCompare(b.bot!.name))
+}
+
+type MessageEntry = TranscriptEntryOf<"message">
+
+export interface AskContext {
+  /** The owner's message the ask answers: the last one before it. */
+  readonly trigger: MessageEntry | undefined
+  /** What the Bot wrote right before its card (in that turn): the ask in its own words. */
+  readonly lead: ReadonlyArray<MessageEntry>
+  /** The messages before the lead, oldest first (the trigger among them), shown on request. */
+  readonly earlier: ReadonlyArray<MessageEntry>
+}
+
+const EARLIER = 20
+
+/** What led up to the card `entryId` in its chat's transcript (oldest first). */
+export const askContext = (transcript: ReadonlyArray<TranscriptEntry>, entryId: EntryId): AskContext => {
+  const at = transcript.findIndex((e) => e.id === entryId)
+  const card = transcript[at]
+  const messages = transcript
+    .slice(0, Math.max(at, 0))
+    .filter((e): e is MessageEntry => e.kind === "message" && e.text.trim() !== "")
+  let start = messages.length
+  while (start > 0 && sameAuthor(messages[start - 1]!, card)) start--
+  const earlier = messages.slice(Math.max(0, start - EARLIER), start)
+  return {
+    trigger: earlier.findLast((m) => m.role === "user"),
+    lead: messages.slice(start),
+    earlier,
+  }
+}
+
+/** Written by the card's Bot, in the same turn when the card belongs to one. */
+const sameAuthor = (message: MessageEntry, card: TranscriptEntry | undefined): boolean =>
+  card?.author.kind === "bot" &&
+  message.author.kind === "bot" &&
+  message.author.botId === card.author.botId &&
+  (card.turnId === undefined || message.turnId === card.turnId)

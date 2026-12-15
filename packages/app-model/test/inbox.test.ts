@@ -15,8 +15,10 @@ import {
   defaultBotAvatar,
   emptyRosterState,
   type RosterState,
+  type TranscriptEntry,
 } from "@openbot/contracts"
-import { buildInbox, needsYouRows } from "../src/inbox.ts"
+import { formatAgo } from "../src/format.ts"
+import { askContext, buildInbox, inboxFilters, needsYouRows } from "../src/inbox.ts"
 
 const bot = (id: string, name: string): Bot =>
   ({ id: id as BotId, name, avatar: defaultBotAvatar(id), directConversationId: `cnv_${id}` }) as unknown as Bot
@@ -130,6 +132,17 @@ describe("needsYouRows", () => {
     ])
   })
 
+  test("a stopped turn is high priority, any other ask medium, a card waiting on its own low", () => {
+    const rows = needsYouRows(
+      state([
+        item("ent_approval", 1, approval, { blocking: true }),
+        item("ent_q", 2, question, { blocking: false }),
+        item("ent_ui", 3, decision, { conversationId: "cnv_launch" }),
+      ]),
+    )
+    expect(rows.map((r) => r.priority)).toEqual(["high", "medium", "low"])
+  })
+
   test("put off for later goes last, in the order put off; unknown sources are skipped", () => {
     const unknown = { source: "unknown", originalTag: "gmail", id: "mail_1" } as InboxItem
     const rows = needsYouRows(
@@ -179,5 +192,81 @@ describe("buildInbox happening", () => {
       ["task:tsk_a", "tsk_a", "Reading web pages"],
       ["task:tsk_b", "tsk_b", "Queued"],
     ])
+  })
+})
+
+describe("inboxFilters", () => {
+  test("one chip per Bot with its count, the most first", () => {
+    const rows = needsYouRows(
+      state([
+        item("ent_1", 1, question),
+        item("ent_2", 2, decision, { conversationId: "cnv_launch" }),
+        item("ent_3", 3, draft),
+      ]),
+    )
+    expect(inboxFilters(rows).map((f) => [f.key, f.count])).toEqual([
+      ["bot_ada", 2],
+      ["bot_rel", 1],
+    ])
+  })
+})
+
+describe("askContext", () => {
+  const message = (id: string, role: "user" | "bot", text: string, botId = "bot_rel"): TranscriptEntry =>
+    ({
+      id: id as EntryId,
+      kind: "message",
+      role,
+      text,
+      author: role === "user" ? { kind: "user" } : { kind: "bot", botId: botId as BotId },
+    }) as TranscriptEntry
+  const card = { id: "ent_card", kind: "card", author: { kind: "bot", botId: "bot_rel" } } as TranscriptEntry
+
+  test("the Bot's words right before its card are the ask; the owner's last message is what it answers", () => {
+    const context = askContext(
+      [
+        message("m1", "user", "Cut the release"),
+        message("m2", "bot", "On it."),
+        message("m3", "user", "How is 2.0.22 doing at 10%?"),
+        message("m4", "bot", "Crash-free sessions are at 99.3%.", "bot_data"),
+        message("m5", "bot", "26 hours at 10%, no new crashes."),
+        message("m6", "bot", "Ready to roll it out to everyone?"),
+        card,
+        message("m7", "user", "Later message"),
+      ],
+      "ent_card" as EntryId,
+    )
+    expect(context.lead.map((m) => m.id)).toEqual(["m5", "m6"])
+    expect(context.trigger?.id).toBe("m3" as EntryId)
+    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
+  })
+
+  test("only the card's own turn is its lead-in", () => {
+    const inTurn = (entry: TranscriptEntry, turnId: string) => ({ ...entry, turnId }) as TranscriptEntry
+    const context = askContext(
+      [
+        message("m1", "user", "Book it"),
+        inTurn(message("m2", "bot", "Booked."), "trn_1"),
+        inTurn(message("m3", "bot", "Archiving old builds next."), "trn_2"),
+        inTurn(card, "trn_2"),
+      ],
+      "ent_card" as EntryId,
+    )
+    expect(context.lead.map((m) => m.id)).toEqual(["m3"])
+    expect(context.earlier.map((m) => m.id)).toEqual(["m1", "m2"])
+  })
+
+  test("a card with nothing before it has no context", () => {
+    expect(askContext([card], "ent_card" as EntryId)).toEqual({ trigger: undefined, lead: [], earlier: [] })
+  })
+})
+
+describe("formatAgo", () => {
+  const now = new Date(2026, 11, 15, 15, 20).getTime()
+  test("minutes and hours ago, then the list time", () => {
+    expect(formatAgo(now - 20_000, now)).toBe("Just now")
+    expect(formatAgo(now - 6 * 60_000, now)).toBe("6 min ago")
+    expect(formatAgo(now - 3 * 60 * 60_000, now)).toBe("3 h ago")
+    expect(formatAgo(new Date(2026, 11, 14, 9, 0).getTime(), now)).toBe("Yesterday")
   })
 })
