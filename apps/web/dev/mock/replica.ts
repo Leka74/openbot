@@ -111,6 +111,10 @@ export class RosterReplica extends Replica<RosterState, KnownRosterChange, Roste
       nodes: [...s.nodes.values()],
       sections: [...s.sections.values()],
       settings: s.settings ?? DEFAULT_SETTINGS,
+      tasks: [...s.tasks.values()],
+      inbox: [...s.inbox.values()].sort((a, b) =>
+        a.source === "card" && b.source === "card" ? a.entry.createdAt - b.entry.createdAt : 0,
+      ),
     } as Extract<KnownRosterStreamItem, { kind: "snapshot" }>
   }
 }

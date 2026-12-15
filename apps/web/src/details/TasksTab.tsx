@@ -87,7 +87,7 @@ export const taskTiming = (task: Task, now: number): string => {
 }
 
 /** A clock that ticks every second while `active`. */
-const useNow = (active: boolean): number => {
+export const useNow = (active: boolean): number => {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!active) return undefined

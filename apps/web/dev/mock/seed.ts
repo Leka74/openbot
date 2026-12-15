@@ -14,6 +14,8 @@ import {
   type SectionId,
   type Skill,
   type SkillName,
+  type Task,
+  type TaskId,
   type Turn,
   type TurnId,
   type MemoryFactId,
@@ -1073,6 +1075,91 @@ export const seed = (brain: MockBrain, now = Date.now()) => {
         at(35, 10),
       ),
     )
+  }
+
+  // "Needs you": a decision card in the group, a Slack reply drafted for the owner, and work running
+  {
+    const release = ids.release!.bot
+    brain.put(
+      brain.card(
+        "cnv_launch",
+        release,
+        {
+          type: "ui",
+          version: 1,
+          title: "Roll 2.0.22 out to everyone?",
+          subtitle: "10% for 26 hours, no new crashes",
+          fallback: "2.0.22 at 10% for 26 hours: crash-free 99.3%, no new crash clusters. Roll out to 100%?",
+          blocks: [
+            {
+              type: "stats",
+              items: [
+                { label: "Crash-free sessions", value: "99.3%", delta: "+0.2", tone: "good" },
+                { label: "New crash clusters", value: "0", tone: "good" },
+                { label: "1-star reviews", value: "3", delta: "-2", tone: "good" },
+              ],
+            },
+          ],
+          actions: [
+            { id: "full", label: "Roll out to 100%", style: "primary" },
+            { id: "hold", label: "Hold at 10%" },
+          ],
+        },
+        { status: "pending" },
+        at(34),
+      ),
+    )
+    brain.updateConversation("cnv_launch", { lastActivityAt: at(34) }, "Release Engineer: Roll 2.0.22 out to everyone?")
+
+    const sales = ids.sales!
+    brain.put(
+      brain.message(
+        sales.conv,
+        OWNER,
+        "Dana asked on Slack whether the pilot can start before the 15th. Draft me a reply.",
+        at(22),
+        { delivery: "delivered" },
+      ),
+    )
+    brain.put(
+      brain.card(
+        sales.conv,
+        sales.bot,
+        {
+          type: "slack-draft",
+          team: "Acme",
+          channelId: "D07GLOBEX",
+          to: "Dana Whitfield",
+          text: "Hi Dana, yes, we can start the pilot on the 9th. I'll send the onboarding checklist today so your team can set up SSO before then. Does a 30-minute kickoff on Tuesday at 10 work?",
+        },
+        { status: "pending" },
+        at(21),
+      ),
+    )
+    brain.updateConversation(sales.conv, { lastActivityAt: at(21) }, "Drafted a Slack reply to Dana Whitfield")
+
+    const task = (id: string, key: string, title: string, minutesAgo: number, extra: Partial<Task> = {}) =>
+      brain.roster.apply({
+        type: "task.upserted",
+        task: {
+          id: id as TaskId,
+          botId: ids[key]!.bot,
+          conversationId: ids[key]!.conv,
+          title,
+          brief: title,
+          status: "running",
+          createdAt: at(minutesAgo),
+          updatedAt: at(1),
+          ...(extra.status === "queued" ? {} : { startedAt: at(minutesAgo) }),
+          ...extra,
+        },
+      })
+    task("tsk_pricing", "scout", "Compare the pricing pages of the top five competitors", 12, {
+      progress: "Reading web pages",
+      stepCount: 14,
+    })
+    task("tsk_retention", "data", "Weekly retention by signup cohort", 6, { progress: "Running a query", stepCount: 5 })
+    task("tsk_notes", "release", "Draft the 2.0.22 release notes", 3, { status: "queued" })
   }
 
   brain.rules.set("rul_git_status", {

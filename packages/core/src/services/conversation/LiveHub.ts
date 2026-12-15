@@ -211,6 +211,9 @@ export const LiveHubLive: Layer.Layer<
           return one(profileOfBot(change.activity.botId))
         case "task.upserted":
           return one(profileOfBot(change.task.botId))
+        case "inbox.upserted":
+          if (change.item.source === "card") return one(profileOfConversation(change.item.entry.conversationId))
+          return Effect.die(new Error("an inbox item of another source names its profile"))
         case "notification": {
           const { botId, conversationId } = change.notification
           if (botId !== undefined) return one(profileOfBot(botId))
@@ -223,6 +226,7 @@ export const LiveHubLive: Layer.Layer<
         case "conversation.removed":
         case "section.removed":
         case "task.removed":
+        case "inbox.removed":
           return Effect.die(new Error(`${change.type} names its profile`))
         case "node.upserted":
         case "node.removed":

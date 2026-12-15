@@ -189,7 +189,11 @@ export function CardActions({
   readonly children: ReactNode
   readonly className?: string
 }): ReactNode {
-  return <div className={cn("flex flex-wrap items-center gap-2 pt-1", className)}>{children}</div>
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2 pt-1", className)} data-card-actions>
+      {children}
+    </div>
+  )
 }
 
 // ------------------------------------------------------------------------------------------- Sheet

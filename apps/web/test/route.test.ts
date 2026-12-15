@@ -37,14 +37,15 @@ describe("chat routes", () => {
   test("hashes round-trip", () => {
     expect(chatHash(cnv)).toBe("#/c/cnv_01ABC")
     expect(chatHash(cnv, ent)).toBe("#/c/cnv_01ABC/e/ent_01XYZ")
-    for (const hash of ["#/c/cnv_01ABC", "#/c/cnv_01ABC/e/ent_01XYZ", "#/new"])
+    for (const hash of ["#/c/cnv_01ABC", "#/c/cnv_01ABC/e/ent_01XYZ", "#/new", "#/inbox"])
       expect(routeHash(parseRoute(hash))).toBe(hash)
   })
 })
 
 describe("other routes", () => {
-  test("new chat, home and the boot-time pages", () => {
+  test("new chat, Needs you, home and the boot-time pages", () => {
     expect(parseRoute("#/new")).toEqual({ kind: "new" })
+    expect(parseRoute("#/inbox")).toEqual({ kind: "inbox" })
     for (const hash of [
       "",
       "#",

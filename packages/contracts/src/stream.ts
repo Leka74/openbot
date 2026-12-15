@@ -25,6 +25,7 @@ import {
   Section,
   SignInRequest,
 } from "./domain.ts"
+import { InboxItem } from "./inbox.ts"
 import { RuntimeRequest } from "./runtime-request.ts"
 import { Settings } from "./settings.ts"
 import { Task } from "./task.ts"
@@ -157,6 +158,10 @@ export const RosterChangeMembers = [
   Schema.Struct({ type: Schema.Literal("sign-in.ended"), code: Schema.String }),
   /** The active profile's "While you were away" list changed. */
   Schema.Struct({ type: Schema.Literal("away.changed") }),
+  /** Something started or changed waiting on the owner ("Needs you"). */
+  Schema.Struct({ type: Schema.Literal("inbox.upserted"), item: InboxItem }),
+  /** It no longer waits: answered, expired, or its chat was deleted. */
+  Schema.Struct({ type: Schema.Literal("inbox.removed"), itemId: Schema.String }),
 ] as const
 const rosterChangeFallback = withUnknownFallback({ members: RosterChangeMembers, tag: "type", keep: {} })
 export const RosterChange = rosterChangeFallback.schema
@@ -177,6 +182,8 @@ export const RosterSnapshotItem = Schema.Struct({
   tasks: Schema.optionalKey(Schema.Array(Task)),
   /** Browsers waiting to be allowed to sign in. Absent when there are none (and from older brains). */
   signIns: Schema.optionalKey(Schema.Array(SignInRequest)),
+  /** What waits on the owner, oldest first. Absent from older brains. */
+  inbox: Schema.optionalKey(Schema.Array(InboxItem)),
 })
 export const RosterStreamMembers = [
   RosterSnapshotItem,

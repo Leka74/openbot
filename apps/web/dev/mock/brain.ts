@@ -260,13 +260,31 @@ export class MockBrain {
     this.revisions.set(entry.id, rev)
     const next = { ...entry, revision: rev, updatedAt: Math.max(entry.createdAt, entry.updatedAt) } as E
     this.conv(entry.conversationId).apply({ type: "entry.upserted", entry: next })
+    if (next.kind === "card") this.syncInbox(next.conversationId, next.id)
+    if (next.kind === "card" && (next.card.type === "ui" || next.card.type === "slack-draft"))
+      this.publishSummary(next.conversationId)
     return next
+  }
+  /** "Needs you": a pending card (whose request, if any, is still pending) is an inbox item. */
+  syncInbox(conversationId: string, entryId: EntryId) {
+    const r = this.conv(conversationId)
+    const entry = r.state.entries.get(entryId)
+    if (entry?.kind !== "card") return
+    const requestId = "requestId" in entry.card ? entry.card.requestId : undefined
+    const request = requestId === undefined ? undefined : r.state.requests.get(requestId)
+    if (entry.state.status === "pending" && (request === undefined || request.status === "pending"))
+      this.roster.apply({
+        type: "inbox.upserted",
+        item: { source: "card", id: entry.id, entry, ...(request ? { request } : {}) },
+      })
+    else if (this.roster.state.inbox.has(entry.id)) this.roster.apply({ type: "inbox.removed", itemId: entry.id })
   }
   putTurn(turn: Turn) {
     this.conv(turn.conversationId).apply({ type: "turn.upserted", turn })
   }
   putRequest(request: RuntimeRequest) {
     this.conv(request.conversationId).apply({ type: "request.upserted", request })
+    this.syncInbox(request.conversationId, request.cardEntryId)
     this.publishSummary(request.conversationId)
   }
   setActivity(
@@ -300,8 +318,16 @@ export class MockBrain {
       botIds: c.kind === "group" ? c.memberBotIds : [c.botId],
       lastActivityAt: c.lastActivityAt,
       unreadCount: c.unreadCount,
-      // The mock counts only blocking requests as "waiting for you" (async asks stay quiet).
-      pendingRequestCount: r.requests.filter((q) => q.status === "pending" && q.blocking).length,
+      // The mock counts only blocking requests as "waiting for you" (async asks stay quiet), plus
+      // pending `show_ui` cards with actions and Slack drafts, like the brain.
+      pendingRequestCount:
+        r.requests.filter((q) => q.status === "pending" && q.blocking).length +
+        [...r.state.entries.values()].filter(
+          (e) =>
+            e.kind === "card" &&
+            e.state.status === "pending" &&
+            (e.card.type === "ui" || e.card.type === "slack-draft"),
+        ).length,
       hiddenFromSidebar: c.hiddenFromSidebar,
       ...((previewText ?? prev?.preview) !== undefined ? { preview: previewText ?? prev?.preview } : {}),
       ...(c.kind === "group" && c.sectionId !== undefined ? { sectionId: c.sectionId } : {}),

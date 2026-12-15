@@ -55,6 +55,12 @@ export const searchViewAtom: Atom.Writable<SearchFilters | null> = Atom.make<Sea
   bootRoute.kind === "search" ? bootRoute.filters : null,
 ).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/searchView"))
 
+/** "Needs you" (`#/inbox`): it takes the chat column, like the Search view. */
+export const inboxViewAtom: Atom.Writable<boolean> = Atom.make<boolean>(bootRoute.kind === "inbox").pipe(
+  Atom.keepAlive,
+  Atom.withLabel("openbot/web/inboxView"),
+)
+
 /** The in-chat Find bar (Cmd/Ctrl+F) of one chat; `nonce` refocuses it when asked again. */
 export const findBarAtom: Atom.Writable<{ readonly conversationId: ConversationId; readonly nonce: number } | null> =
   Atom.make<{
@@ -62,7 +68,7 @@ export const findBarAtom: Atom.Writable<{ readonly conversationId: ConversationI
     readonly nonce: number
   } | null>(null).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/findBar"))
 
-/** `#/c/<id>`, `#/new` or `#/search`: a screen of the chat column. Anything else (`#/`, no hash) is Home on a phone. */
+/** `#/c/<id>`, `#/new`, `#/inbox` or `#/search`: a screen of the chat column. Anything else (`#/`, no hash) is Home on a phone. */
 export const isChatHash = (): boolean => typeof location !== "undefined" && parseRoute(location.hash).kind !== "other"
 
 /**
@@ -183,12 +189,14 @@ export const useSelection = () => {
   const [home, setHome] = useAtom(phoneHomeAtom)
   const setJump = useAtomSet(jumpTargetAtom)
   const [search, setSearch] = useAtom(searchViewAtom)
+  const [inbox, setInbox] = useAtom(inboxViewAtom)
   const bots = useAtomValue(botsAtom)
   const select = useCallback(
     (id: ConversationId | null, options?: SelectOptions) => {
       if (conversationId && conversationId !== id) setPrevious(conversationId)
       set(id)
       if (search !== null) setSearch(null)
+      if (inbox) setInbox(false)
       const entryId = id === null ? undefined : options?.entryId
       if (id !== null && entryId !== undefined) {
         setJump({
@@ -202,22 +210,34 @@ export const useSelection = () => {
       if (home) setHome(false)
       showHash(id ? chatHash(id, entryId) : "#/new", home)
     },
-    [conversationId, set, setPrevious, home, setHome, setJump, search, setSearch],
+    [conversationId, set, setPrevious, home, setHome, setJump, search, setSearch, inbox, setInbox],
   )
   /** Shows the Search view with `filters` (the selected chat stays selected under it). */
   const openSearch = useCallback(
     (filters: SearchFilters) => {
       setSearch(filters)
+      setInbox(false)
       if (home) setHome(false)
       showHash(searchHash(filters), home)
     },
-    [setSearch, home, setHome],
+    [setSearch, setInbox, home, setHome],
   )
   /** Leaves the Search view for the selected chat (or New chat). */
   const closeSearch = useCallback(() => {
     setSearch(null)
     showHash(conversationId ? chatHash(conversationId) : "#/new", home)
   }, [setSearch, conversationId, home])
+  /** Shows "Needs you" (the selected chat stays selected under it). */
+  const openInbox = useCallback(() => {
+    setInbox(true)
+    setSearch(null)
+    if (home) setHome(false)
+    showHash("#/inbox", home)
+  }, [setInbox, setSearch, home, setHome])
+  const closeInbox = useCallback(() => {
+    setInbox(false)
+    showHash(conversationId ? chatHash(conversationId) : "#/new", home)
+  }, [setInbox, conversationId, home])
   const selectBot = useCallback(
     (botId: BotId) => {
       if (!AsyncResult.isSuccess(bots)) return
@@ -226,7 +246,7 @@ export const useSelection = () => {
     },
     [bots, select],
   )
-  return { conversationId, select, selectBot, search, openSearch, closeSearch }
+  return { conversationId, select, selectBot, search, openSearch, closeSearch, inbox, openInbox, closeInbox }
 }
 
 /**

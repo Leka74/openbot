@@ -2,6 +2,7 @@
 // - `#/c/<conversationId>`: a chat; `#/c/<conversationId>/e/<entryId>`: that chat at one entry
 //   (a search hit; the link stays while the chat is away from its newest messages);
 // - `#/new`: the new-chat view;
+// - `#/inbox`: "Needs you", what waits on the owner across every chat;
 // - `#/search?q=…&bot=…&chat=…&from=…&date=…&type=…&sort=…`: the Search view, its filters in the
 //   URL so reload and Back restore them (defaults are left out);
 // - anything else (`#/`, settings, computer and device pages read at boot) is "other".
@@ -19,6 +20,7 @@ import {
 export type Route =
   | { readonly kind: "chat"; readonly conversationId: ConversationId; readonly entryId?: EntryId | undefined }
   | { readonly kind: "new" }
+  | { readonly kind: "inbox" }
   | { readonly kind: "search"; readonly filters: SearchFilters }
   | { readonly kind: "other" }
 
@@ -103,6 +105,7 @@ export const parseRoute = (hash: string): Route => {
     }
   }
   if (/^#\/new\b/.test(hash)) return { kind: "new" }
+  if (/^#\/inbox\b/.test(hash)) return { kind: "inbox" }
   const search = /^#\/search\/?(?:\?(.*))?$/.exec(hash)
   if (search) return { kind: "search", filters: parseSearch(search[1] ?? "") }
   return { kind: "other" }
@@ -117,6 +120,8 @@ export const routeHash = (route: Route): string => {
       return chatHash(route.conversationId, route.entryId)
     case "new":
       return "#/new"
+    case "inbox":
+      return "#/inbox"
     case "search":
       return searchHash(route.filters)
     case "other":
