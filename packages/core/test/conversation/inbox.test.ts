@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import type { EntryId, KnownRosterChange, KnownRosterStreamItem, RequestId, RuntimeRequest } from "@openbot/contracts"
+import type {
+  ConversationId,
+  EntryId,
+  KnownRosterChange,
+  KnownRosterStreamItem,
+  RequestId,
+  RuntimeRequest,
+} from "@openbot/contracts"
 import { Effect, Stream } from "effect"
 import { BootRecovery, ConversationService, InboxRepo, LiveHub, Orchestrator } from "../../src/ports/index.ts"
 import { makeRequest, runTest } from "../../src/testing/index.ts"
@@ -231,10 +238,11 @@ describe("the inbox", () => {
           card: { type: "ui", version: 1, blocks: [], fallback: "Ship it?", actions: [{ id: "ship", label: "Ship" }] },
           state: { status: "pending" },
         })
+        const chat = (id: ConversationId) => (id === dm ? "dm" : "group")
         const counts = (items: ReadonlyArray<KnownRosterStreamItem>) =>
           items.flatMap((i) =>
             i.kind === "change" && i.change.type === "conversation.upserted"
-              ? [`${i.change.conversation.id === dm ? "dm" : "group"}:${i.change.conversation.pendingRequestCount}`]
+              ? [`${chat(i.change.conversation.id)}:${i.change.conversation.pendingRequestCount}`]
               : [],
           )
         yield* eventually(
