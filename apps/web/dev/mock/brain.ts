@@ -284,9 +284,11 @@ export class MockBrain {
     else if (this.roster.state.inbox.has(entry.id)) this.roster.apply({ type: "inbox.removed", itemId: entry.id })
   }
   dismissInboxItem(itemId: string) {
-    if (!this.roster.state.inbox.has(itemId)) return
+    const item = this.roster.state.inbox.get(itemId)
+    if (item?.source !== "card") return
     this.dismissed.add(itemId)
     this.roster.apply({ type: "inbox.removed", itemId })
+    this.publishSummary(item.entry.conversationId)
   }
   putTurn(turn: Turn) {
     this.conv(turn.conversationId).apply({ type: "turn.upserted", turn })
@@ -328,14 +330,15 @@ export class MockBrain {
       lastActivityAt: c.lastActivityAt,
       unreadCount: c.unreadCount,
       // The mock counts only blocking requests as "waiting for you" (async asks stay quiet), plus
-      // pending `show_ui` cards with actions and Slack drafts, like the brain.
+      // pending `show_ui` cards with actions and Slack drafts, like the brain; not those marked done.
       pendingRequestCount:
-        r.requests.filter((q) => q.status === "pending" && q.blocking).length +
+        r.requests.filter((q) => q.status === "pending" && q.blocking && !this.dismissed.has(q.cardEntryId)).length +
         [...r.state.entries.values()].filter(
           (e) =>
             e.kind === "card" &&
             e.state.status === "pending" &&
-            (e.card.type === "ui" || e.card.type === "slack-draft"),
+            (e.card.type === "ui" || e.card.type === "slack-draft") &&
+            !this.dismissed.has(e.id),
         ).length,
       hiddenFromSidebar: c.hiddenFromSidebar,
       ...((previewText ?? prev?.preview) !== undefined ? { preview: previewText ?? prev?.preview } : {}),

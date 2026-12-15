@@ -79,7 +79,7 @@ export const ConversationStoreLive: Layer.Layer<
     const inbox = yield* InboxRepo
     const turns = yield* TurnRepo
     const replicas = yield* ReplicaLog
-    const repos = yield* Effect.context<EntryRepo | RequestRepo | TurnRepo>()
+    const repos = yield* Effect.context<EntryRepo | RequestRepo | InboxRepo | TurnRepo>()
     const lock = yield* Semaphore.make(1)
     const entryLock = yield* Semaphore.make(1)
     const published = new Map<ConversationId, string>()

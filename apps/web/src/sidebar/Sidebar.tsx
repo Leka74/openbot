@@ -460,6 +460,7 @@ function Row({
       {...menu}
       {...drag}
       data-row={item.key}
+      data-status={item.status}
       className={cn(
         "relative flex w-full min-w-0 items-center text-start transition-colors duration-100 hover:bg-hover aria-[current=page]:bg-active",
         phone ? "gap-3 rounded-2xl px-2 py-2.5 active:bg-active" : "gap-2.5 rounded-xl p-2",
