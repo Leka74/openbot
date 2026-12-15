@@ -48,6 +48,8 @@ export class ConversationStore extends Context.Service<
      * `conversation.removed`.
      */
     readonly remove: (id: ConversationId) => Effect.Effect<void>
+    /** The profile a chat belongs to: that of its Bots. */
+    readonly profileOf: (id: ConversationId) => Effect.Effect<Option.Option<OwnerProfileId>>
     /** Serializes transcript entry read-modify-writes. */
     readonly withEntryLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     /**
@@ -161,6 +163,7 @@ export const ConversationStoreLive: Layer.Layer<
             }
           }
         }),
+      profileOf,
       withEntryLock: (effect) => entryLock.withPermits(1)(effect),
       syncInbox: (entryId) =>
         Effect.gen(function* () {

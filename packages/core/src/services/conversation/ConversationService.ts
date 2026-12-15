@@ -668,14 +668,23 @@ export const ConversationServiceLive: Layer.Layer<
         yield* store.withEntryLock(store.syncInbox(value.cardEntryId))
       }),
       dismissInboxItem: Effect.fn("ConversationService.dismissInboxItem")(function* (itemId: string) {
-        const entry = yield* orDie(entries.get(itemId as EntryId))
-        if (Option.isNone(entry) || entry.value.kind !== "card") {
-          return yield* new NotFound({ entity: "inbox item", id: itemId })
-        }
-        // Answered meanwhile: it already left the inbox.
-        if (!isPendingCard(entry.value)) return
-        yield* orDie(inbox.dismiss(itemId, yield* Clock.currentTimeMillis))
-        yield* store.publishInboxRemoved(entry.value.conversationId, [itemId])
+        const profileId = yield* currentProfileId
+        yield* store.withEntryLock(
+          Effect.gen(function* () {
+            const entry = yield* orDie(entries.get(itemId as EntryId))
+            if (
+              Option.isNone(entry) ||
+              entry.value.kind !== "card" ||
+              Option.getOrUndefined(yield* store.profileOf(entry.value.conversationId)) !== profileId
+            ) {
+              return yield* new NotFound({ entity: "inbox item", id: itemId })
+            }
+            // Answered meanwhile: it already left the inbox.
+            if (!isPendingCard(entry.value)) return
+            yield* orDie(inbox.dismiss(itemId, yield* Clock.currentTimeMillis))
+            yield* store.publishInboxRemoved(entry.value.conversationId, [itemId])
+          }),
+        )
       }),
       createRoutineRunConversation: Effect.fn("ConversationService.createRoutineRunConversation")(function* (input) {
         yield* required(bots.get(input.botId), "bot", input.botId)

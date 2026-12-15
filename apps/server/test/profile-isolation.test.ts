@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { projectFolderRoots } from "@openbot/brain-nodes"
 import type { OwnerProfileId, StreamCursor } from "@openbot/contracts"
-import { ReplicaLog, rosterReplicaKey } from "@openbot/core"
+import { ConversationService, InboxRepo, ReplicaLog, rosterReplicaKey } from "@openbot/core"
 import { Effect, Exit, Option, Stream } from "effect"
 import { eventually, type OpenBotClient } from "./helpers.ts"
 import { connectOwner, type ProfileFixture, rosterSnapshot, startProfiles } from "./profile-isolation-helpers.ts"
@@ -284,6 +284,52 @@ describe("profile isolation over owner RPCs", () => {
       }
       expect((yield* client["profiles.list"]()).activeId).toBe(own.profileId)
     }),
+  )
+
+  test(
+    "inbox.dismiss refuses another profile's item",
+    () =>
+      fixture.server.run(
+        Effect.gen(function* () {
+          const client = yield* connectOwner(fixture.server, fixture.cookie)
+          const conversations = yield* ConversationService
+          const ask = (p: ProfileFixture) =>
+            conversations.appendEntry({
+              kind: "card",
+              conversationId: p.bot.directConversationId,
+              author: { kind: "bot", botId: p.bot.id },
+              card: {
+                type: "ui",
+                version: 1,
+                blocks: [],
+                fallback: `${p.marker} ask`,
+                actions: [{ id: "ok", label: "OK" }],
+              },
+              state: { status: "pending" },
+            })
+          const inbox = yield* InboxRepo
+          const [a, b] = fixture.profiles
+          const asks = new Map([
+            [a, (yield* ask(a)).id],
+            [b, (yield* ask(b)).id],
+          ])
+          const ids = [asks.get(a)!, asks.get(b)!]
+          for (const [own, foreign] of [
+            [a, b],
+            [b, a],
+          ] as const) {
+            yield* client["profiles.switch"]({ profileId: own.profileId })
+            yield* notFound(client["inbox.dismiss"]({ itemId: asks.get(foreign)! }))
+          }
+          expect([...(yield* inbox.dismissed(ids))]).toEqual([])
+          for (const own of [a, b]) {
+            yield* client["profiles.switch"]({ profileId: own.profileId })
+            yield* client["inbox.dismiss"]({ itemId: asks.get(own)! })
+          }
+          expect([...(yield* inbox.dismissed(ids))].sort()).toEqual([...ids].sort())
+        }),
+      ),
+    30_000,
   )
 
   test(
