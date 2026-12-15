@@ -52,6 +52,7 @@ import { renderInline } from "../chat/Markdown.tsx"
 import { ScreenPeek } from "../computer/ScreenThumbnail.tsx"
 import { useComputer } from "../computer/useComputer.ts"
 import { useCommand } from "../details/kit.tsx"
+import { useAnswerGate } from "./answerGate.ts"
 import { UiCard } from "./UiCard.tsx"
 import { useRespond, useSaveRule } from "./useRespond.ts"
 
@@ -946,6 +947,7 @@ function SlackDraftCard({
   const [text, setText] = useState(card.text)
   const send = useCommand("slack.sendDraft", entryId ?? "")
   const discard = useCommand("slack.discardDraft", entryId ?? "")
+  const gate = useAnswerGate()
   const busy = send.pending || discard.pending
   const files = card.files ?? []
   const pill = pending ? (
@@ -1009,7 +1011,7 @@ function SlackDraftCard({
             size="card"
             disabled={(text.trim() === "" && files.length === 0) || busy}
             loading={send.pending}
-            onClick={() => void send.run({ entryId, text: text.trim() })}
+            onClick={() => void gate(() => send.run({ entryId, text: text.trim() }))}
           >
             Send message
           </PillButton>
@@ -1019,7 +1021,7 @@ function SlackDraftCard({
             className="ms-auto"
             disabled={busy}
             loading={discard.pending}
-            onClick={() => void discard.run({ entryId })}
+            onClick={() => void gate(() => discard.run({ entryId }))}
           >
             Discard
           </PillButton>

@@ -1,6 +1,7 @@
 /**
  * "Needs you" screenshots against the dev mock server, desktop (1440×900 @2x) and iPhone (393×852 @3x):
- * the list with a decision card open, a Slack draft, moving on after an answer, and "Nothing needs you".
+ * the list with a decision card open, a Slack draft, moving on after an answer (with Undo), and "Nothing needs you".
+ * Along the way it checks that Z takes an answer back and that held answers really reach the brain.
  *
  *   bun apps/web/test/shoot-inbox.ts [--dark|--light]   → apps/web/test/screenshots/inbox-*.png
  *
@@ -58,16 +59,20 @@ try {
   await page.getByTestId("inbox-flash").waitFor()
   await settle(page)
   await save(page, "desktop-answered")
+  await page.keyboard.press("z")
+  await page.locator("[data-inbox-item][aria-current=true]", { hasText: "Roll 2.0.22" }).waitFor()
   await page.keyboard.press("k")
   await answerAll(page)
+  await page.getByTestId("inbox-empty").waitFor()
+  // The last answer goes once its Undo window closes; after a reload the brain has every answer.
+  await page.getByTestId("inbox-flash").waitFor({ state: "detached", timeout: 8_000 })
+  await page.waitForTimeout(500)
+  await page.reload()
   await page.getByTestId("inbox-empty").waitFor()
   await settle(page)
   await save(page, "desktop-empty")
 
   const phone = await openDevice(browser, mock.url, IPHONE, theme)
-  await phone.page.getByTestId("needs-you").waitFor()
-  await settle(phone.page)
-  await save(phone.page, "phone-home")
   await phone.page.getByTestId("needs-you").tap()
   await phone.page.getByTestId("inbox-empty").waitFor()
   await settle(phone.page)
@@ -82,6 +87,9 @@ const fresh = await startMock(["--fast"])
 const browser2 = await chromium.launch({ executablePath: chromiumPath })
 try {
   const phone = await openDevice(browser2, fresh.url, IPHONE, theme)
+  await phone.page.getByTestId("needs-you").waitFor()
+  await settle(phone.page)
+  await save(phone.page, "phone-home")
   await phone.page.getByTestId("needs-you").tap()
   await phone.page.getByTestId("inbox-list").waitFor()
   await settle(phone.page)
@@ -90,11 +98,16 @@ try {
   await phone.page.getByTestId("inbox-item").waitFor()
   await settle(phone.page)
   await save(phone.page, "phone-item")
-  await phone.page.locator("[data-inbox-item]").count()
   await phone.page.getByRole("button", { name: "Back" }).first().tap()
   await phone.page.locator("[data-inbox-item]", { hasText: "Reply to Dana" }).tap()
   await settle(phone.page)
   await save(phone.page, "phone-slack")
+  await phone.page.getByRole("button", { name: "Send message" }).tap()
+  await phone.page.getByTestId("inbox-flash").waitFor()
+  await settle(phone.page)
+  await save(phone.page, "phone-answered")
+  await phone.page.getByRole("button", { name: "Undo" }).tap()
+  await phone.page.getByRole("button", { name: "Send message" }).waitFor()
   if (phone.errors.length > 0) console.log(phone.errors.join("\n"))
 } finally {
   await browser2.close()

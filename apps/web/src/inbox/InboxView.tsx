@@ -1,23 +1,27 @@
 // "Needs you" (`#/inbox`): everything waiting on the owner across every Bot and group chat, answered
 // in place with the chat's own cards, and "What's happening": the work running right now. On a
 // desktop the list and the open item sit side by side and the keyboard drives it; on a tablet or a
-// phone the list opens one item at a time. Answering an item moves on to the next one.
+// phone the list opens one item at a time. Answering an item moves on to the next one, and the
+// answer is held for a few seconds first, so Z can take it back before the Bot sees it.
+import { useAtom } from "@effect/atom-react"
 import { Check, ChevronDown, ChevronLeft, ChevronUp, Clock, MessageSquare, X } from "lucide-react"
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { ConversationId, EntryId } from "@openbot/contracts"
 import { buildInbox, formatListTime, type HappeningRow, type NeedsYouRow } from "@openbot/app-model"
-import { Avatar, IconButton, Icon, KeyBadge, PillButton, StatusPill, cn } from "@openbot/ui"
+import { Avatar, IconButton, Icon, KeyBadge, PillButton, StatusPill, Toast, cn } from "@openbot/ui"
+import { type AnswerGate, AnswerGateContext } from "../cards/answerGate.ts"
 import { CardView } from "../cards/Cards.tsx"
 import { useRoster } from "../app/data.ts"
 import { useLayoutMode } from "../app/layout.ts"
 import { useBackDismiss } from "../app/nav.ts"
-import { useSelection } from "../app/uiState.ts"
+import { inboxAnsweredAtom, useSelection } from "../app/uiState.ts"
 import { formatElapsed, useNow } from "../details/TasksTab.tsx"
 import { modKey } from "../palette/SearchPalette.tsx"
 
 /** Surfaces on top of the view (dialogs, menus): the inbox keys stay theirs. */
 const OVERLAYS = '[role="dialog"], [role="menu"], [role="listbox"]'
-const FLASH_MS = 4_000
+/** How long an answer is held (and Undo offered) before it is sent. */
+const UNDO_MS = 5_000
 const KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 type Flash = { readonly text: string; readonly undo?: () => void }
@@ -42,27 +46,30 @@ export function InboxView({ onClose }: { readonly onClose: () => void }): ReactN
   const mode = useLayoutMode()
   const split = mode === "desktop"
   const [later, setLater] = useState<ReadonlyArray<string>>([])
+  const [answered, setAnswered] = useAtom(inboxAnsweredAtom)
   const inbox = useMemo(() => buildInbox(roster.state, later), [roster.state, later])
-  const rows = inbox.needsYou
+  const rows = useMemo(() => inbox.needsYou.filter((r) => !answered.has(r.id)), [inbox, answered])
   const [currentId, setCurrentId] = useState<string | undefined>(undefined)
   /** Tablet and phone: the item open on its own screen. */
   const [opened, setOpened] = useState(false)
   const [flash, setFlash] = useState<Flash | undefined>(undefined)
 
   // The open item left the list (answered here or anywhere else): move on to the one that took its place.
+  // An answer given here brings its own notice, with Undo.
   const [last, setLast] = useState<{ readonly row: NeedsYouRow; readonly index: number } | undefined>(undefined)
   const found = rows.findIndex((r) => r.id === currentId)
   const index = found >= 0 || rows.length === 0 ? found : Math.min(last?.index ?? 0, rows.length - 1)
   const current = index < 0 ? undefined : rows[index]
   if (current?.id !== last?.row.id || index !== (last?.index ?? -1)) {
-    if (last !== undefined && !rows.some((r) => r.id === last.row.id)) setFlash({ text: `Done: ${last.row.title}` })
+    if (last !== undefined && !answered.has(last.row.id) && !rows.some((r) => r.id === last.row.id))
+      setFlash({ text: `Done: ${last.row.title}` })
     if (current === undefined) setOpened(false)
     setLast(current === undefined ? undefined : { row: current, index })
     setCurrentId(current?.id)
   }
   useEffect(() => {
     if (flash === undefined) return
-    const t = setTimeout(() => setFlash(undefined), FLASH_MS)
+    const t = setTimeout(() => setFlash(undefined), UNDO_MS)
     return () => clearTimeout(t)
   }, [flash])
 
@@ -92,8 +99,53 @@ export function InboxView({ onClose }: { readonly onClose: () => void }): ReactN
   }
   useBackDismiss(opened && !split, () => setOpened(false), "inbox-item")
 
+  // An answer waits UNDO_MS before it goes, so it can be taken back while the Bot hasn't seen it. A
+  // second answer, leaving the view or closing the page sends the held one at once.
+  const holding = useRef<{ readonly send: () => void } | undefined>(undefined)
+  const forget = (id: string) =>
+    setAnswered((ids) => {
+      const next = new Set(ids)
+      next.delete(id)
+      return next
+    })
+  const hold =
+    (row: NeedsYouRow): AnswerGate =>
+    (send) => {
+      holding.current?.send()
+      return new Promise((resolve) => {
+        const sendNow = () => {
+          clearTimeout(timer)
+          holding.current = undefined
+          void send()
+            .then(resolve)
+            .finally(() => forget(row.id))
+        }
+        const undo = () => {
+          clearTimeout(timer)
+          holding.current = undefined
+          forget(row.id)
+          setCurrentId(row.id)
+          if (!split) setOpened(true)
+          setFlash(undefined)
+          resolve(undefined)
+        }
+        const timer = setTimeout(sendNow, UNDO_MS)
+        holding.current = { send: sendNow }
+        setAnswered((ids) => new Set(ids).add(row.id))
+        setFlash({ text: `Done: ${row.title}`, undo })
+      })
+    }
+  useEffect(() => {
+    const flush = () => holding.current?.send()
+    window.addEventListener("pagehide", flush)
+    return () => {
+      window.removeEventListener("pagehide", flush)
+      flush()
+    }
+  }, [])
+
   // Keys (desktop, or an item open on its own screen): ↑↓ / K J move, number keys press the card's
-  // actions, Cmd/Ctrl+Enter its primary one, O opens the chat, L puts it off, Z undoes that.
+  // actions, Cmd/Ctrl+Enter its primary one, O opens the chat, L puts it off, Z undoes an answer or a Later.
   const cardRef = useRef<HTMLDivElement>(null)
   const keysOn = split || opened
   useEffect(() => {
@@ -144,7 +196,9 @@ export function InboxView({ onClose }: { readonly onClose: () => void }): ReactN
       <h1 className="text-lg font-medium text-fg">Needs you</h1>
       {rows.length > 0 && <span className="text-lg text-fg-tertiary tabular-nums">{rows.length}</span>}
       <span className="flex-1" />
-      {mode !== "phone" && <IconButton icon={X} label="Close" size={36} onClick={onClose} data-testid="inbox-close" />}
+      {mode !== "phone" && (
+        <IconButton icon={X} label="Close" size={36} className="-me-2" onClick={onClose} data-testid="inbox-close" />
+      )}
     </div>
   )
 
@@ -175,7 +229,8 @@ export function InboxView({ onClose }: { readonly onClose: () => void }): ReactN
     <ItemPane
       row={current}
       position={`${index + 1} of ${rows.length}`}
-      flash={flash}
+      gate={hold(current)}
+      undo={flash?.undo !== undefined}
       cardRef={cardRef}
       split={split}
       onPrev={index > 0 ? () => move(-1) : undefined}
@@ -207,6 +262,25 @@ export function InboxView({ onClose }: { readonly onClose: () => void }): ReactN
           {header}
           {list}
         </>
+      )}
+      {flash && (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 z-10 flex justify-center px-4",
+            split ? "bottom-16" : "bottom-[calc(20px+env(safe-area-inset-bottom))]",
+            split && rows.length > 0 && "start-[360px]",
+          )}
+          data-testid="inbox-flash"
+        >
+          <div className="max-w-[min(480px,100%)]">
+            <Toast
+              title={<span className="block truncate">{flash.text}</span>}
+              icon={Check}
+              tone="success"
+              {...(flash.undo ? { action: { label: "Undo", onClick: flash.undo } } : {})}
+            />
+          </div>
+        </div>
       )}
     </main>
   )
@@ -330,7 +404,8 @@ function HappeningListRow({
 function ItemPane({
   row,
   position,
-  flash,
+  gate,
+  undo,
   cardRef,
   split,
   onPrev,
@@ -341,7 +416,9 @@ function ItemPane({
 }: {
   readonly row: NeedsYouRow
   readonly position: string
-  readonly flash: Flash | undefined
+  /** How the open card's answer is sent: held, so it can be undone. */
+  readonly gate: AnswerGate
+  readonly undo: boolean
   readonly cardRef: RefObject<HTMLDivElement | null>
   readonly split: boolean
   readonly onPrev: (() => void) | undefined
@@ -372,11 +449,12 @@ function ItemPane({
     <div className="flex min-h-0 flex-1 flex-col" data-testid="inbox-item">
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 px-3",
+          "flex shrink-0 items-center gap-1",
+          split ? "ps-4 pe-5" : "px-4",
           mode === "phone" ? "h-[calc(56px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]" : "h-[60px]",
         )}
       >
-        {!split && <IconButton icon={ChevronLeft} label="Back" size={44} className="-ms-1" onClick={onBack} />}
+        {!split && <IconButton icon={ChevronLeft} label="Back" size={44} className="-ms-2" onClick={onBack} />}
         <span className="px-1 text-sm text-fg-tertiary tabular-nums" data-testid="inbox-position">
           {position}
         </span>
@@ -390,21 +468,6 @@ function ItemPane({
         />
         <IconButton icon={ChevronDown} label="Next" title="Next (J)" size={28} disabled={!onNext} onClick={onNext} />
         <span className="flex-1" />
-        {flash && (
-          <span
-            role="status"
-            className="me-1 flex min-w-0 animate-fade-in items-center gap-1.5 truncate text-sm text-fg-secondary"
-            data-testid="inbox-flash"
-          >
-            <Icon icon={Check} size="sm" className="shrink-0 text-success-fg" />
-            <span className="truncate">{flash.text}</span>
-            {flash.undo && (
-              <button type="button" className="shrink-0 font-medium text-fg hover:underline" onClick={flash.undo}>
-                Undo
-              </button>
-            )}
-          </span>
-        )}
         {onLater && (
           <PillButton size="sm" variant="ghost" leadingIcon={Clock} title="Later (L)" onClick={onLater}>
             Later
@@ -431,15 +494,17 @@ function ItemPane({
             )}
           </div>
           <div ref={cardRef} tabIndex={-1} className="flex flex-col outline-none" data-inbox-card>
-            <CardView
-              key={row.id}
-              card={row.item.entry.card}
-              state={row.item.entry.state}
-              request={row.item.request}
-              bot={row.bot}
-              entryId={row.entryId}
-              className="w-full max-w-none!"
-            />
+            <AnswerGateContext.Provider value={gate}>
+              <CardView
+                key={row.id}
+                card={row.item.entry.card}
+                state={row.item.entry.state}
+                request={row.item.request}
+                bot={row.bot}
+                entryId={row.entryId}
+                className="w-full max-w-none!"
+              />
+            </AnswerGateContext.Provider>
           </div>
         </div>
       </div>
@@ -449,6 +514,7 @@ function ItemPane({
           primary={hints.primary}
           options={card.type === "question" ? (card.questions[0]?.options.length ?? 0) : 0}
           later={onLater !== undefined}
+          undo={undo}
         />
       )}
     </div>
@@ -460,12 +526,14 @@ function KeyHints({
   primary,
   options,
   later,
+  undo,
 }: {
   readonly actions: ReadonlyArray<string>
   readonly primary: string | undefined
   /** A question's options, picked with their letter keys. */
   readonly options: number
   readonly later: boolean
+  readonly undo: boolean
 }): ReactNode {
   const hint = (keys: ReadonlyArray<string>, label: string) => (
     <span key={`${keys.join()}-${label}`} className="flex shrink-0 items-center gap-1.5">
@@ -485,6 +553,7 @@ function KeyHints({
       {hint(["↑↓"], "Move")}
       {hint(["O"], "Open chat")}
       {later && hint(["L"], "Later")}
+      {undo && hint(["Z"], "Undo")}
     </div>
   )
 }

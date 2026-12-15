@@ -61,6 +61,11 @@ export const inboxViewAtom: Atom.Writable<boolean> = Atom.make<boolean>(bootRout
   Atom.withLabel("openbot/web/inboxView"),
 )
 
+/** Items answered in "Needs you" whose answer is held (Z undoes it) or on its way: hidden until the roster drops them. */
+export const inboxAnsweredAtom: Atom.Writable<ReadonlySet<string>> = Atom.make<ReadonlySet<string>>(
+  new Set<string>(),
+).pipe(Atom.keepAlive, Atom.withLabel("openbot/web/inboxAnswered"))
+
 /** The in-chat Find bar (Cmd/Ctrl+F) of one chat; `nonce` refocuses it when asked again. */
 export const findBarAtom: Atom.Writable<{ readonly conversationId: ConversationId; readonly nonce: number } | null> =
   Atom.make<{

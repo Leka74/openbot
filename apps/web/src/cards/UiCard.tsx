@@ -4,10 +4,12 @@ import { ChevronDown } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
 import { UiBlockView } from "./UiBlocks.tsx"
 import { useCommand } from "../details/kit.tsx"
+import { useAnswerGate } from "./answerGate.ts"
 import type { CardViewProps } from "./Cards.tsx"
 
 export function UiCard({ card, state, entryId, className }: CardViewProps & { readonly card: UiCardModel }): ReactNode {
   const act = useCommand("cards.act", entryId ?? "")
+  const gate = useAnswerGate()
   return (
     <UiCardContent
       card={card}
@@ -17,7 +19,7 @@ export function UiCard({ card, state, entryId, className }: CardViewProps & { re
       error={act.error}
       className={className}
       onAct={(actionId, values) => {
-        if (entryId !== undefined) void act.run({ entryId, actionId, values })
+        if (entryId !== undefined) void gate(() => act.run({ entryId, actionId, values }))
       }}
     />
   )

@@ -70,7 +70,7 @@ import { formatListTime, initials, plainPreview } from "../app/format.ts"
 import { updateReady, useDesktopUpdate } from "../app/desktopUpdate.ts"
 import { useIsPhone } from "../app/layout.ts"
 import { type LongPressPoint, useArmedClicks, useLongPress } from "../app/longPress.ts"
-import { useConnectApps, useDialogs, useSelection, useSettingsDialog } from "../app/uiState.ts"
+import { inboxAnsweredAtom, useConnectApps, useDialogs, useSelection, useSettingsDialog } from "../app/uiState.ts"
 import { APPS, StackedLogos, useAppStatuses } from "../connections/apps.tsx"
 import { useQuery } from "../details/kit.tsx"
 import { describeFailure } from "../cards/useRespond.ts"
@@ -699,7 +699,11 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
   const roster = useRoster()
   const { conversationId, select, inbox, openInbox } = useSelection()
   const dialogs = useDialogs()
-  const waiting = useMemo(() => needsYouRows(roster.state).length, [roster.state])
+  const answered = useAtomValue(inboxAnsweredAtom)
+  const waiting = useMemo(
+    () => needsYouRows(roster.state).filter((row) => !answered.has(row.id)).length,
+    [roster.state, answered],
+  )
   // Phone Home: no "current" row (the open chat is not on screen), so its unread dot shows too.
   const phone = useIsPhone()
   const open = phone || inbox ? null : conversationId
