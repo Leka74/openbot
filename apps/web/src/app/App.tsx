@@ -359,6 +359,12 @@ export function App(): ReactNode {
   }
 
   const newChatClose = phone ? nav.back : previous ? () => select(previous) : undefined
+  const chatColumn = () => {
+    if (search !== null) return <SearchView filters={search} onClose={phone ? nav.back : closeSearch} />
+    if (inbox) return <InboxView onClose={phone ? nav.back : closeInbox} />
+    if (conversationId) return <ChatView key={conversationId} conversationId={conversationId} />
+    return <NewChatView onClose={newChatClose} />
+  }
   return (
     <>
       <AppShell
@@ -376,15 +382,7 @@ export function App(): ReactNode {
         )}
         chat={
           <>
-            {search !== null ? (
-              <SearchView filters={search} onClose={phone ? nav.back : closeSearch} />
-            ) : inbox ? (
-              <InboxView onClose={phone ? nav.back : closeInbox} />
-            ) : conversationId ? (
-              <ChatView key={conversationId} conversationId={conversationId} />
-            ) : (
-              <NewChatView onClose={newChatClose} />
-            )}
+            {chatColumn()}
             <CallBar />
           </>
         }

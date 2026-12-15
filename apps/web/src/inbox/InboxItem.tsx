@@ -268,6 +268,7 @@ function Context({ row, bots }: { readonly row: NeedsYouRow; readonly bots: Read
   const hidden = context.earlier.length - (context.trigger ? 1 : 0)
   const lead = context.lead.map((m) => m.text).join("\n\n")
   const nameOf = (botId: string) => bots.find((b) => b.id === botId)?.name ?? "A Bot"
+  const noun = hidden === 1 ? "message" : "messages"
   return (
     <>
       {hidden > 0 && (
@@ -278,7 +279,7 @@ function Context({ row, bots }: { readonly row: NeedsYouRow; readonly bots: Read
           className="-mt-1 w-fit text-sm text-fg-secondary underline decoration-line-secondary underline-offset-4 transition-colors hover:text-fg"
           data-testid="inbox-earlier"
         >
-          {expanded ? "Hide earlier messages" : `Show ${hidden} earlier ${hidden === 1 ? "message" : "messages"}`}
+          {expanded ? "Hide earlier messages" : `Show ${hidden} earlier ${noun}`}
         </button>
       )}
       {expanded

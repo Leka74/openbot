@@ -160,7 +160,7 @@ export const RosterChangeMembers = [
   Schema.Struct({ type: Schema.Literal("away.changed") }),
   /** Something started or changed waiting on the owner (the Inbox). */
   Schema.Struct({ type: Schema.Literal("inbox.upserted"), item: InboxItem }),
-  /** It no longer waits: answered, expired, or its chat was deleted. */
+  /** It no longer waits: answered, expired, marked done, or its chat was deleted. */
   Schema.Struct({ type: Schema.Literal("inbox.removed"), itemId: Schema.String }),
 ] as const
 const rosterChangeFallback = withUnknownFallback({ members: RosterChangeMembers, tag: "type", keep: {} })
