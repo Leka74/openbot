@@ -722,6 +722,10 @@ export class OpenBotRpcs extends RpcGroup.make(
     error: errors(NotFound, InvalidInput, AlreadyAnswered),
   }),
 
+  // inbox
+  /** The owner marks an inbox item done: it leaves the inbox everywhere; its card stays pending in its chat. */
+  Rpc.make("inbox.dismiss", { payload: { itemId: Schema.String }, error: errors(NotFound) }),
+
   Rpc.make("stt.status", { success: SttStatus, error: errors() }),
   Rpc.make("stt.install", { success: SttStatus, error: errors(Conflict) }),
   Rpc.make("stt.remove", { success: SttStatus, error: errors(Conflict) }),

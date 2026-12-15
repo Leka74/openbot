@@ -257,6 +257,10 @@ export class EntryRepo extends Context.Service<
     ) => Effect.Effect<Option.Option<TranscriptEntry>, RepoError>
     /** All entries of a turn, oldest first (finalize streaming items on turn end). */
     readonly listByTurn: (turnId: TurnId) => Effect.Effect<ReadonlyArray<TranscriptEntry>, RepoError>
+    /** Cards still waiting on the owner (`state.status` pending), oldest first; in one chat, or in all of them. */
+    readonly listPendingCards: (
+      conversationId?: ConversationId,
+    ) => Effect.Effect<ReadonlyArray<TranscriptEntry>, RepoError>
   }
 >()("openbot/core/EntryRepo") {}
 
@@ -385,6 +389,22 @@ export class RequestRepo extends Context.Service<
     readonly deleteByConversation: (conversationId: ConversationId) => Effect.Effect<void, RepoError>
   }
 >()("openbot/core/RequestRepo") {}
+
+// ============================================================================ inbox
+
+/**
+ * Inbox items the owner marked done, by item id: they leave the inbox on every device, while their
+ * card stays pending in its chat. A dismissal is forgotten once its item no longer waits.
+ */
+export class InboxRepo extends Context.Service<
+  InboxRepo,
+  {
+    readonly dismiss: (itemId: string, at: number) => Effect.Effect<void, RepoError>
+    /** The ones of `itemIds` that were dismissed. */
+    readonly dismissed: (itemIds: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>, RepoError>
+    readonly forget: (itemIds: ReadonlyArray<string>) => Effect.Effect<void, RepoError>
+  }
+>()("openbot/core/InboxRepo") {}
 
 // ============================================================================ turns
 

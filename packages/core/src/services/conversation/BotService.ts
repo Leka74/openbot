@@ -42,6 +42,7 @@ import {
   BotRepo,
   ConversationRepo,
   EntryRepo,
+  type InboxRepo,
   type ReplicaLog,
   RequestRepo,
   SectionRepo,
@@ -125,6 +126,7 @@ export const BotServiceLive: Layer.Layer<
   | ConversationRepo
   | EntryRepo
   | RequestRepo
+  | InboxRepo
   | TurnRepo
   | ReplicaLog
   | SettingsRepo

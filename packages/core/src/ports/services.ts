@@ -506,6 +506,12 @@ export class ConversationService extends Context.Service<
     /** Persists a RuntimeRequest and publishes `request.upserted` in its conversation. */
     readonly upsertRequest: (request: RuntimeRequest) => Effect.Effect<void, NotFound>
     /**
+     * The owner marked an inbox item done: it leaves the inbox on every device (also after a reload),
+     * while its card stays pending in its chat and the Bot isn't told. One no longer waiting is a no-op;
+     * one of another profile is `NotFound`.
+     */
+    readonly dismissInboxItem: (itemId: string) => Effect.Effect<void, NotFound, CurrentProfile>
+    /**
      * Deletes a GROUP conversation's records: entries, turns, requests, replica log and the record
      * itself (member bots stay); publishes roster `conversation.removed`. `InvalidInput` for direct /
      * routine-run conversations (they go with their bot). Storage only: `Orchestrator.deleteConversation`

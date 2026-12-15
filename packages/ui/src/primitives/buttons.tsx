@@ -152,6 +152,7 @@ export function PillButton({
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
+      data-variant={variant}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full font-medium whitespace-nowrap transition-colors duration-[120ms] ease-out",
         "disabled:cursor-default disabled:text-[color-mix(in_srgb,currentColor_45%,transparent)]",

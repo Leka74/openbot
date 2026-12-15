@@ -31,6 +31,7 @@ import {
   conversationReplicaKey,
   ConversationRepo,
   EntryRepo,
+  InboxRepo,
   NodeRepo,
   type NodeRecord,
   REPLICA_LOG_WINDOW,
@@ -407,6 +408,41 @@ export const repoContractCases: ReadonlyArray<RepoContractCase> = [
       yield* equal(ids(yield* repo.listByTurn(turnId("trn_1"))), ["ent_2", "ent_3"], "by turn")
       yield* equal(yield* repo.remove(entryId("ent_2")), true, "remove")
       yield* none(yield* repo.get(entryId("ent_2")), "removed")
+    }),
+  ),
+
+  contractCase(
+    "EntryRepo: listPendingCards (pending cards only, oldest first, in one chat or all)",
+    Effect.gen(function* () {
+      const repo = yield* EntryRepo
+      const a = conversationId("cnv_pending_a")
+      const b = conversationId("cnv_pending_b")
+      yield* repo.upsert(makeCardEntry({ id: entryId("ent_p2"), conversationId: a, createdAt: 2 }))
+      yield* repo.upsert(makeCardEntry({ id: entryId("ent_p1"), conversationId: b, createdAt: 1 }))
+      yield* repo.upsert(
+        makeCardEntry({ id: entryId("ent_done"), conversationId: a, createdAt: 3, state: { status: "resolved" } }),
+      )
+      yield* repo.upsert(makeMessageEntry({ id: entryId("ent_msg"), conversationId: a, createdAt: 4 }))
+      yield* equal(ids(yield* repo.listPendingCards()), ["ent_p1", "ent_p2"], "every chat")
+      yield* equal(ids(yield* repo.listPendingCards(a)), ["ent_p2"], "one chat")
+      const answered = yield* some(yield* repo.get(entryId("ent_p2")), "ent_p2")
+      if (answered.kind === "card") yield* repo.upsert({ ...answered, revision: 1, state: { status: "dismissed" } })
+      yield* equal(ids(yield* repo.listPendingCards(a)), [], "answered")
+    }),
+  ),
+
+  contractCase(
+    "InboxRepo: a dismissal is kept once, until forgotten",
+    Effect.gen(function* () {
+      const repo = yield* InboxRepo
+      yield* equal([...(yield* repo.dismissed([]))], [], "nothing asked")
+      yield* repo.dismiss("ent_a", 1)
+      yield* repo.dismiss("ent_a", 2)
+      yield* repo.dismiss("ent_b", 3)
+      yield* equal([...(yield* repo.dismissed(["ent_a", "ent_c"]))], ["ent_a"], "dismissed")
+      yield* repo.forget(["ent_a", "ent_c"])
+      yield* repo.forget([])
+      yield* equal([...(yield* repo.dismissed(["ent_a", "ent_b"]))], ["ent_b"], "forgotten")
     }),
   ),
 

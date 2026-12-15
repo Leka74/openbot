@@ -95,9 +95,12 @@ export function UiBlockView({
           data-ui-block="stats"
         >
           {block.items.map((item, index) => (
-            <div key={index} className="min-w-0 border-s border-line-secondary px-3 first:border-s-0">
+            <div
+              key={index}
+              className="row-span-3 grid min-w-0 grid-rows-subgrid content-start gap-y-1 border-s border-line-secondary px-3 first:border-s-0"
+            >
               <p className="text-xs text-fg-secondary">{item.label}</p>
-              <p className="my-1 text-2xl font-medium break-words tabular-nums">{item.value}</p>
+              <p className="text-2xl font-medium break-words tabular-nums">{item.value}</p>
               {item.delta && (
                 <p
                   className={cn(

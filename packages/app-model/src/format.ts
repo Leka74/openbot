@@ -26,6 +26,15 @@ export const formatListTime = (ms: number, now: number = Date.now()): string => 
   })
 }
 
+/** Inbox rows: "Just now", "6 min ago", "3 h ago", then the list time ("Yesterday", "Mon"). */
+export const formatAgo = (ms: number, now: number = Date.now()): string => {
+  const minutes = Math.floor((now - ms) / 60_000)
+  if (minutes < 1) return "Just now"
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 12 * 60) return `${Math.floor(minutes / 60)} h ago`
+  return formatListTime(ms, now)
+}
+
 /** Transcript timestamp row label. */
 export const formatTimestamp = (ms: number, now: number = Date.now()): string => {
   const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY)

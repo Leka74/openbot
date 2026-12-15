@@ -8,6 +8,8 @@ import {
   ApprovalRuleRepo,
   BotRepo,
   ConversationRepo,
+  EntryRepo,
+  InboxRepo,
   OwnerProfileRepo,
   SectionRepo,
   SettingsRepo,
@@ -18,6 +20,7 @@ import {
   conversationId,
   entryId,
   makeBot,
+  makeCardEntry,
   makeRule,
   makeSection,
   makeTask,
@@ -32,6 +35,8 @@ import Initial from "../src/migrations/0001_initial.ts"
 import OneMind from "../src/migrations/0002_one_mind_per_bot.ts"
 import BackgroundTasks from "../src/migrations/0003_background_tasks.ts"
 import MessageSearch from "../src/migrations/0004_message_search.ts"
+import OwnerProfiles from "../src/migrations/0005_owner_profiles.ts"
+import HeldNotifications from "../src/migrations/0006_held_notifications.ts"
 import { cleanupTempDirs, run, tempDataDir, testPersistence } from "./helpers.ts"
 
 afterAll(cleanupTempDirs)
@@ -235,5 +240,66 @@ describe("0005_owner_profiles", () => {
     expect(out.main).toEqual([mainAsk])
     expect(out.demo).toEqual([demoAllow])
     expect(out.demoById).toEqual(Option.some(demoAllow))
+  })
+})
+
+describe("0007_inbox", () => {
+  test("a 0006 database's pending cards are found through the new index; dismissals round-trip", async () => {
+    const dir = await tempDataDir()
+    const cards = [
+      makeCardEntry({ id: entryId("ent_waits"), conversationId: conversationId("cnv_a"), createdAt: 1 }),
+      makeCardEntry({
+        id: entryId("ent_answered"),
+        conversationId: conversationId("cnv_a"),
+        createdAt: 2,
+        state: { status: "resolved" },
+      }),
+    ]
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* SqliteMigrator.run({
+          loader: SqliteMigrator.fromRecord({
+            "0001_initial": Initial,
+            "0002_one_mind_per_bot": OneMind,
+            "0003_background_tasks": BackgroundTasks,
+            "0004_message_search": MessageSearch,
+            "0005_owner_profiles": OwnerProfiles,
+            "0006_held_notifications": HeldNotifications,
+          }),
+        })
+        const sql = yield* SqlClient.SqlClient
+        for (const card of cards)
+          yield* sql`INSERT INTO entries (id, conversation_id, revision, created_at, kind, payload_json)
+            VALUES (${card.id}, ${card.conversationId}, 0, ${card.createdAt}, 'card', ${JSON.stringify(card)})`
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: join(dir, "openbot.sqlite") }))),
+    )
+    const out = await run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const inbox = yield* InboxRepo
+        const pending = yield* (yield* EntryRepo).listPendingCards()
+        yield* inbox.dismiss("ent_waits", 5)
+        const plan = (rows: ReadonlyArray<{ readonly detail: string }>) => rows.map((row) => row.detail).join(" | ")
+        return {
+          pending: pending.map((e) => e.id),
+          dismissed: [...(yield* inbox.dismissed(["ent_waits", "ent_answered"]))],
+          everyChat: plan(
+            yield* sql<{ readonly detail: string }>`EXPLAIN QUERY PLAN SELECT id FROM entries
+              WHERE kind = 'card' AND json_extract(payload_json, '$.state.status') = 'pending'
+              ORDER BY created_at, id`,
+          ),
+          oneChat: plan(
+            yield* sql<{ readonly detail: string }>`EXPLAIN QUERY PLAN SELECT id FROM entries
+              WHERE kind = 'card' AND json_extract(payload_json, '$.state.status') = 'pending'
+              AND conversation_id = 'cnv_a' ORDER BY created_at, id`,
+          ),
+        }
+      }),
+      testPersistence(dir),
+    )
+    expect(out.pending).toEqual([entryId("ent_waits")])
+    expect(out.dismissed).toEqual(["ent_waits"])
+    expect(out.everyChat).toContain("USING INDEX entries_pending_cards")
+    expect(out.oneChat).toContain("USING INDEX entries_pending_cards")
   })
 })

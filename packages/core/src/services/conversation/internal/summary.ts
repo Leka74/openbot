@@ -103,7 +103,13 @@ export const summarize = (
 ): Effect.Effect<ConversationSummary, never, EntryRepo | RequestRepo | TurnRepo> =>
   Effect.gen(function* () {
     const requests = yield* RequestRepo
+    const entries = yield* EntryRepo
     const pending = yield* Effect.orDie(requests.list({ conversationId: conversation.id, statuses: ["pending"] }))
+    // Cards without a request that wait on the owner too: a `show_ui` card with actions, a Slack draft.
+    const cards = yield* Effect.orDie(entries.listPendingCards(conversation.id))
+    const waitingCards = cards.filter(
+      (e) => e.kind === "card" && (e.card.type === "ui" || e.card.type === "slack-draft"),
+    )
     const preview = yield* previewFor(conversation)
     return compact<ConversationSummary>({
       id: conversation.id,
@@ -113,7 +119,7 @@ export const summarize = (
       lastActivityAt: conversation.lastActivityAt,
       preview,
       unreadCount: conversation.unreadCount,
-      pendingRequestCount: pending.length,
+      pendingRequestCount: pending.length + waitingCards.length,
       hiddenFromSidebar: conversation.hiddenFromSidebar,
       sectionId: conversation.kind === "group" ? conversation.sectionId : undefined,
       sidebarOrder: conversation.kind === "group" ? conversation.sidebarOrder : undefined,

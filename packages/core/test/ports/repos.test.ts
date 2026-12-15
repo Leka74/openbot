@@ -34,6 +34,7 @@ describe("in-memory repositories satisfy the repository contract", () => {
       "EntryRepo",
       "SearchRepo",
       "RequestRepo",
+      "InboxRepo",
       "TurnRepo",
       "RoutineRepo",
       "NodeRepo",

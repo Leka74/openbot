@@ -225,5 +225,15 @@ export const makeSqlEntryRepo = Effect.gen(function* () {
         Effect.flatMap((rows) => decodeRows("EntryRepo.listByTurn", rows)),
         repoOp("EntryRepo.listByTurn"),
       ),
+
+    // The filter matches the partial index `entries_pending_cards` (migration 0007_inbox) word for word.
+    listPendingCards: (conversationId) =>
+      sql<EntryRow>`SELECT id, created_at, payload_json FROM entries
+        WHERE kind = 'card' AND json_extract(payload_json, '$.state.status') = 'pending'
+        ${conversationId === undefined ? sql`` : sql`AND conversation_id = ${conversationId}`}
+        ORDER BY created_at, id`.pipe(
+        Effect.flatMap((rows) => decodeRows("EntryRepo.listPendingCards", rows)),
+        repoOp("EntryRepo.listPendingCards"),
+      ),
   })
 })

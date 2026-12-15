@@ -356,6 +356,60 @@ describe("dragging chats in the sidebar", () => {
 })
 
 describe("ConversationService bookkeeping", () => {
+  test("a pending show_ui card with actions and a Slack draft make the row need the owner, until answered", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const conversations = yield* ConversationService
+        const hub = yield* LiveHub
+        const ada = yield* createBot("Ada")
+        const dm = ada.directConversationId
+        const author = { kind: "bot" as const, botId: ada.id }
+        const ui = { type: "ui" as const, version: 1, blocks: [], fallback: "Ship it?" }
+        yield* conversations.appendEntry({
+          kind: "card",
+          conversationId: dm,
+          author,
+          card: { ...ui, actions: [{ id: "ship", label: "Ship it" }] },
+          state: { status: "pending" },
+        })
+        yield* conversations.appendEntry({
+          kind: "card",
+          conversationId: dm,
+          author,
+          card: { ...ui, fallback: "Deploying" },
+          state: { status: "info" },
+        })
+        const draft = yield* conversations.appendEntry({
+          kind: "card",
+          conversationId: dm,
+          author,
+          card: { type: "slack-draft", team: "Acme", channelId: "D1", to: "Dana", text: "Yes, the 9th works." },
+          state: { status: "pending" },
+        })
+        const waiting = yield* conversations.summary(dm)
+        const live = yield* collect(hub.subscribeRoster({}))
+        yield* conversations.updateEntry(draft.id, (e) =>
+          e.kind === "card" ? { ...e, state: { status: "dismissed", detail: "Discarded" } } : e,
+        )
+        yield* eventually(
+          Effect.map(live.items, (items) =>
+            items.some(
+              (i) =>
+                i.kind === "change" &&
+                i.change.type === "conversation.upserted" &&
+                i.change.conversation.id === dm &&
+                i.change.conversation.pendingRequestCount === 1,
+            ),
+          ),
+          "summary after the draft was discarded",
+        )
+        return { waiting }
+      }),
+      appLayer(),
+    )
+    expect(out.waiting.pendingRequestCount).toBe(2)
+  })
+
   test("unread counts, markRead, history paging, rename and hide", async () => {
     const out = await runTest(
       Effect.gen(function* () {

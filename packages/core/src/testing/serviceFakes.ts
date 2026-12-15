@@ -353,6 +353,7 @@ export class ConversationServiceFake extends Context.Service<
             yield* repoOrDie(requests.upsert(request))
             yield* hub.publishConversation(request.conversationId, { type: "request.upserted", request })
           }),
+        dismissInboxItem: () => notImplemented("ConversationServiceFake", "dismissInboxItem"),
         createRoutineRunConversation: ({ botId, routineId, runId, title, triggerSummary }) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis

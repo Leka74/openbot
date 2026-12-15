@@ -261,6 +261,7 @@ export const ConversationSummary = Schema.Struct({
   /** Last message text, "Typing…", "Waiting for you: …". */
   preview: Schema.optionalKey(Schema.String),
   unreadCount: NonNegativeInt,
+  /** Pending requests plus pending `show_ui` cards with actions and Slack drafts: the row needs the owner. */
   pendingRequestCount: NonNegativeInt,
   hiddenFromSidebar: Schema.Boolean,
   /** A group chat's sidebar section and place (see `GroupConversation`). */

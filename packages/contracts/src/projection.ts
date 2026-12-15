@@ -13,6 +13,7 @@ import type {
   Section,
   SignInRequest,
 } from "./domain.ts"
+import type { InboxItem } from "./inbox.ts"
 import type { RuntimeRequest } from "./runtime-request.ts"
 import type { Settings } from "./settings.ts"
 import type { Task } from "./task.ts"
@@ -218,6 +219,8 @@ export interface RosterState {
   readonly notifications: ReadonlyArray<Notification>
   /** Browsers waiting to be allowed to sign in, by code (`signInRequestsOf` drops the expired ones). */
   readonly signIns: ReadonlyMap<string, SignInRequest>
+  /** What waits on the owner (the Inbox), by item id. */
+  readonly inbox: ReadonlyMap<string, InboxItem>
   readonly skippedUnknown: number
 }
 
@@ -250,6 +253,7 @@ export const emptyRosterState: RosterState = {
   tasks: new Map(),
   notifications: [],
   signIns: new Map(),
+  inbox: new Map(),
   skippedUnknown: 0,
 }
 
@@ -299,6 +303,10 @@ export const applyRosterChange = (state: RosterState, change: RosterChange): Ros
       return { ...state, signIns: withDeleted(state.signIns, change.code) }
     case "away.changed":
       return state
+    case "inbox.upserted":
+      return { ...state, inbox: withSet(state.inbox, change.item.id, change.item) }
+    case "inbox.removed":
+      return { ...state, inbox: withDeleted(state.inbox, change.itemId) }
     case "unknown":
       return { ...state, skippedUnknown: state.skippedUnknown + 1 }
   }
@@ -321,6 +329,7 @@ export const applyRosterStreamItem = (state: RosterState, item: RosterStreamItem
         tasks: byKey(item.tasks ?? [], (t) => t.id),
         notifications: state.notifications,
         signIns: byKey(item.signIns ?? [], (r) => r.code),
+        inbox: byKey(item.inbox ?? [], (i) => i.id),
         skippedUnknown: state.skippedUnknown,
       }
     case "change":

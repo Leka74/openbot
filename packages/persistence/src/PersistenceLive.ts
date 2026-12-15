@@ -25,6 +25,7 @@ import {
   EntryRepo,
   HeldNotificationRepo,
   IdGen,
+  InboxRepo,
   makeDataDir,
   McpTokenRepo,
   MemoryStore,
@@ -60,6 +61,7 @@ import { makeSqlConversationRepo } from "./repos/conversations.ts"
 import { makeSqlEntryRepo } from "./repos/entries.ts"
 import { makeSqlNodeRepo } from "./repos/nodes.ts"
 import { makeSqlHeldNotificationRepo } from "./repos/held.ts"
+import { makeSqlInboxRepo } from "./repos/inbox.ts"
 import { makeSqlOwnerProfileRepo } from "./repos/profiles.ts"
 import { makeSqlProfileStorage } from "./repos/profileStorage.ts"
 import { makeSqlReplicaLog } from "./repos/replica.ts"
@@ -145,6 +147,7 @@ export const makeRepositories = (
         Context.add(EntryRepo, yield* makeSqlEntryRepo),
         Context.add(SearchRepo, yield* makeSqlSearchRepo),
         Context.add(RequestRepo, yield* makeSqlRequestRepo),
+        Context.add(InboxRepo, yield* makeSqlInboxRepo),
         Context.add(TurnRepo, yield* makeSqlTurnRepo),
         Context.add(TaskRepo, yield* makeSqlTaskRepo),
         Context.add(RoutineRepo, yield* makeSqlRoutineRepo),

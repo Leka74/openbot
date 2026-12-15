@@ -1,6 +1,6 @@
 // Sidebar (grok-bot-ui.md §4.1): Search + New round buttons, pinned tiles (3 per row), sections with
 // counts and collapse, Bot rows (36 px avatar, name, label chip, preview, unread dot, status),
-// group chats, Unassigned, Hidden Bots, and the footer (owner menu + Grok's "Connect apps" pill with
+// group chats, Unassigned, Hidden Bots, the Inbox on top (what waits on the owner), and the footer (owner menu + Grok's "Connect apps" pill with
 // the connected apps' logos; Computers is in the owner menu). Compact mode = 88 px avatar rail. On a phone
 // this is Home (Grok iOS): full width, account / search / new in the header, larger rows with a time
 // column, and a long-press on a row or tile opens its menu as an action sheet.
@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   FolderInput,
+  Inbox,
   Info,
   Mail,
   MailOpen,
@@ -69,13 +70,13 @@ import { formatListTime, initials, plainPreview } from "../app/format.ts"
 import { updateReady, useDesktopUpdate } from "../app/desktopUpdate.ts"
 import { useIsPhone } from "../app/layout.ts"
 import { type LongPressPoint, useArmedClicks, useLongPress } from "../app/longPress.ts"
-import { useConnectApps, useDialogs, useSelection, useSettingsDialog } from "../app/uiState.ts"
+import { inboxClosedAtom, useConnectApps, useDialogs, useSelection, useSettingsDialog } from "../app/uiState.ts"
 import { APPS, StackedLogos, useAppStatuses } from "../connections/apps.tsx"
 import { useQuery } from "../details/kit.tsx"
 import { describeFailure } from "../cards/useRespond.ts"
 import { modKey } from "../palette/SearchPalette.tsx"
 import { DropLine, useSidebarDrag } from "./drag.tsx"
-import { buildSidebar, type SidebarItem, type SidebarSection } from "./model.ts"
+import { buildSidebar, needsYouRows, type SidebarItem, type SidebarSection } from "./model.ts"
 
 /** The drag source and drop handlers a row or tile takes (drag.tsx). */
 type DragProps = Record<string, unknown>
@@ -504,6 +505,51 @@ function Row({
   )
 }
 
+/** The Inbox and how many things wait on the owner (`#/inbox`). */
+function InboxEntry({
+  count,
+  current,
+  phone,
+  onOpen,
+}: {
+  readonly count: number
+  readonly current: boolean
+  readonly phone: boolean
+  readonly onOpen: () => void
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      aria-current={current ? "page" : undefined}
+      onClick={onOpen}
+      title={phone ? undefined : `Inbox (${modKey}I)`}
+      data-testid="inbox-entry"
+      className={cn(
+        "flex w-full min-w-0 items-center text-start transition-colors duration-100 hover:bg-hover aria-[current=page]:bg-active",
+        phone ? "mt-1 h-12 gap-3 rounded-2xl px-3 active:bg-active" : "mt-0.5 h-9 gap-2.5 rounded-xl px-2.5",
+      )}
+    >
+      <Icon icon={Inbox} size={phone ? "lg" : "md"} className="text-icon-secondary" />
+      <span className={cn("flex-1 truncate text-fg", phone ? "text-[16px]" : "text-base")}>Inbox</span>
+      {count > 0 && <WaitingCount count={count} />}
+    </button>
+  )
+}
+
+function WaitingCount({ count, className }: { readonly count: number; readonly className?: string }): ReactNode {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-[18px] min-w-[22px] items-center justify-center rounded-full bg-warn-soft px-1.5 text-xs font-medium text-warn-fg tabular-nums",
+        className,
+      )}
+      aria-label={`${count} waiting`}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  )
+}
+
 function SectionHeader({
   section,
   collapsed,
@@ -651,11 +697,16 @@ export interface SidebarProps {
 
 export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: SidebarProps): ReactNode {
   const roster = useRoster()
-  const { conversationId, select } = useSelection()
+  const { conversationId, select, inbox, openInbox } = useSelection()
   const dialogs = useDialogs()
+  const closed = useAtomValue(inboxClosedAtom)
+  const waiting = useMemo(
+    () => needsYouRows(roster.state).filter((row) => !closed.has(row.id)).length,
+    [roster.state, closed],
+  )
   // Phone Home: no "current" row (the open chat is not on screen), so its unread dot shows too.
   const phone = useIsPhone()
-  const open = phone ? null : conversationId
+  const open = phone || inbox ? null : conversationId
   const model = useMemo(() => buildSidebar(roster.state, open), [roster.state, open])
   const { collapsed, toggle } = useCollapsed()
   const [menu, setMenu] = useState<ContextTarget | undefined>()
@@ -704,6 +755,9 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
         onNewChat={onNewChat}
         onToggleCompact={onToggleCompact}
         onContext={onContext}
+        waiting={waiting}
+        inbox={inbox}
+        onInbox={openInbox}
         menu={menu}
         closeMenu={() => setMenu(undefined)}
       />
@@ -761,6 +815,7 @@ export function Sidebar({ compact, onToggleCompact, onSearch, onNewChat }: Sideb
         </div>
       )}
       <div className={cn("min-h-0 flex-1 overflow-y-auto pb-3 scrollbar-thin", phone ? "px-2.5" : "px-2")}>
+        {!empty && <InboxEntry count={waiting} current={inbox && !phone} phone={phone} onOpen={openInbox} />}
         {model.pinned.length > 0 && (
           <div
             aria-label="Pinned Bots"
@@ -984,6 +1039,9 @@ function CompactSidebar({
   onNewChat,
   onToggleCompact,
   onContext,
+  waiting,
+  inbox,
+  onInbox,
   menu,
   closeMenu,
 }: {
@@ -993,6 +1051,9 @@ function CompactSidebar({
   readonly onNewChat: () => void
   readonly onToggleCompact: () => void
   readonly onContext: (item: SidebarItem) => (e: ReactMouseEvent) => void
+  readonly waiting: number
+  readonly inbox: boolean
+  readonly onInbox: () => void
   readonly menu: ContextTarget | undefined
   readonly closeMenu: () => void
 }): ReactNode {
@@ -1007,6 +1068,18 @@ function CompactSidebar({
         <IconButton icon={ChevronRight} label={`Expand sidebar (${modKey}B)`} size={28} onClick={onToggleCompact} />
       </div>
       <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pb-2 scrollbar-thin">
+        <Tooltip content="Inbox" side="right" delay={300}>
+          <button
+            type="button"
+            aria-label="Inbox"
+            aria-current={inbox ? "page" : undefined}
+            onClick={onInbox}
+            className="relative mb-2 flex size-[54px] items-center justify-center rounded-xl transition-colors hover:bg-hover aria-[current=page]:bg-active"
+          >
+            <Icon icon={Inbox} size="xl" className="text-icon-secondary" />
+            {waiting > 0 && <WaitingCount count={waiting} className="absolute top-1.5 end-0.5" />}
+          </button>
+        </Tooltip>
         {groups.map((items, gi) => (
           <div key={gi} className="flex w-full flex-col items-center">
             {gi > 0 && <div className="my-2 h-px w-[54px] bg-line-tertiary" />}

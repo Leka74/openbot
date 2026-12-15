@@ -42,7 +42,15 @@ import { NodeFiles } from "../../ports/NodeFiles.ts"
 import { Notifier } from "../../ports/Notifier.ts"
 import type { BootRecoveryReport } from "../../ports/Persistence.ts"
 import { PlacementService } from "../../ports/Placement.ts"
-import { BotRepo, ConversationRepo, EntryRepo, type ReplicaLog, RequestRepo, TurnRepo } from "../../ports/repos.ts"
+import {
+  BotRepo,
+  ConversationRepo,
+  EntryRepo,
+  type InboxRepo,
+  type ReplicaLog,
+  RequestRepo,
+  TurnRepo,
+} from "../../ports/repos.ts"
 import {
   ApprovalService,
   BackgroundTasks,
@@ -721,6 +729,7 @@ const makeOrchestrator = (options: RunnerOptions) =>
             entry: entry as KnownTranscriptEntry,
           })
           touched.add(entry.conversationId)
+          if (entry.kind === "card") yield* store.withEntryLock(store.syncInbox(entry.id))
         }
         for (const conversationId of touched) yield* store.publishSummary(conversationId)
         const now = yield* Clock.currentTimeMillis
@@ -864,6 +873,7 @@ export const makeOrchestratorLayer = (
   | ConversationRepo
   | EntryRepo
   | RequestRepo
+  | InboxRepo
   | TurnRepo
   | ReplicaLog
   | AttachmentStore

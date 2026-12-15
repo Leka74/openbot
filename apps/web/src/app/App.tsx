@@ -10,6 +10,7 @@ import { activeProfileIdAtom, connectionAtom, profilesAtom, reconnectAtom } from
 import { Dialog, DialogHeader, Icon, PillButton } from "@openbot/ui"
 import { ChatView } from "../chat/ChatView.tsx"
 import { NewChatView } from "../chat/NewChat.tsx"
+import { InboxView } from "../inbox/InboxView.tsx"
 import { SearchPalette } from "../palette/SearchPalette.tsx"
 import { SearchView } from "../search/SearchView.tsx"
 import { Sidebar } from "../sidebar/Sidebar.tsx"
@@ -103,7 +104,7 @@ export function App(): ReactNode {
   const info = useSessionInfo()
   const profiles = useAtomValue(profilesAtom)
   const activeProfileId = useAtomValue(activeProfileIdAtom)
-  const { conversationId, select, search, openSearch, closeSearch } = useSelection()
+  const { conversationId, select, search, openSearch, closeSearch, inbox, openInbox, closeInbox } = useSelection()
   const [findBar, setFindBar] = useAtom(findBarAtom)
   const nav = usePhoneNav()
   const details = useDetailsPane()
@@ -161,7 +162,10 @@ export function App(): ReactNode {
     if (booted.current || !roster.loaded) return
     booted.current = true
     const deepLink =
-      (conversationId !== null && roster.state.conversations.has(conversationId)) || isNewChatHash() || search !== null
+      (conversationId !== null && roster.state.conversations.has(conversationId)) ||
+      isNewChatHash() ||
+      search !== null ||
+      inbox
     if (isPhoneNow()) {
       if (deepLink && !nav.home) {
         const hash = location.hash
@@ -180,7 +184,7 @@ export function App(): ReactNode {
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0]
     const target = firstPinned?.directConversationId ?? recent?.id
     if (target) select(target)
-  }, [roster.loaded, roster.bots, roster.state.conversations, conversationId, select, nav, search])
+  }, [roster.loaded, roster.bots, roster.state.conversations, conversationId, select, nav, search, inbox])
 
   // A Bot created before its roster upsert arrived: open its chat as soon as it shows up.
   useEffect(() => {
@@ -222,6 +226,7 @@ export function App(): ReactNode {
       const route = parseRoute(location.hash)
       if (route.kind === "chat") return select(route.conversationId, { entryId: route.entryId, openExchange: true })
       if (route.kind === "search") return openSearch(route.filters)
+      if (route.kind === "inbox") return openInbox()
       if (isPhoneNow() && route.kind !== "new") return nav.setHome(true)
       select(null)
     }
@@ -232,12 +237,12 @@ export function App(): ReactNode {
       if (location.hash !== bootHash) on()
     }
     return () => window.removeEventListener("hashchange", on)
-  }, [select, openSearch, nav])
+  }, [select, openSearch, openInbox, nav])
 
-  // Keyboard shortcuts: Cmd/Ctrl+K search, Cmd/Ctrl+F find in the open chat, Cmd/Ctrl+N new chat,
-  // Cmd/Ctrl+B compact sidebar, Cmd/Ctrl+, settings, Esc closes the top-most surface (dialogs handle
+  // Keyboard shortcuts: Cmd/Ctrl+K search, Cmd/Ctrl+I the Inbox, Cmd/Ctrl+F find in the open chat,
+  // Cmd/Ctrl+N new chat, Cmd/Ctrl+B compact sidebar, Cmd/Ctrl+, settings, Esc closes the top-most surface (dialogs handle
   // their own Esc first).
-  const chatOnScreen = conversationId !== null && search === null && !(phone && nav.home)
+  const chatOnScreen = conversationId !== null && search === null && !inbox && !(phone && nav.home)
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
@@ -260,6 +265,11 @@ export function App(): ReactNode {
         e.preventDefault()
         if (dialogs.dialog?.kind === "search") dialogs.hide()
         else dialogs.show({ kind: "search" })
+      } else if (mod && !e.shiftKey && !e.altKey && key === "i") {
+        e.preventDefault()
+        dialogs.hide()
+        if (inbox) closeInbox()
+        else openInbox()
       } else if (mod && !e.shiftKey && !e.altKey && key === "n") {
         e.preventDefault()
         dialogs.hide()
@@ -275,6 +285,7 @@ export function App(): ReactNode {
         if (computer.botId) computer.close()
         else if (findBar !== null && findBar.conversationId === conversationId && chatOnScreen) setFindBar(null)
         else if (search !== null) closeSearch()
+        else if (inbox) closeInbox()
         else if (details.open) details.hide()
         else if (conversationId === null && previous) select(previous)
       }
@@ -297,6 +308,9 @@ export function App(): ReactNode {
     setFindBar,
     search,
     closeSearch,
+    inbox,
+    openInbox,
+    closeInbox,
   ])
 
   // Phone sheets own a history entry: Back / swipe-back closes them (nav.ts).
@@ -307,12 +321,12 @@ export function App(): ReactNode {
 
   const summary = conversationId ? roster.state.conversations.get(conversationId) : undefined
   // A group's pane shows the group, unless a member bot was asked for (its "Handling…" line → Tasks).
-  const detailsBotId =
-    details.botId !== undefined && summary?.botIds.includes(details.botId)
-      ? details.botId
-      : summary && summary.kind !== "group"
-        ? (summary.botIds[0] as BotId | undefined)
-        : undefined
+  const paneBotId = (): BotId | undefined => {
+    if (details.botId !== undefined && summary?.botIds.includes(details.botId)) return details.botId
+    if (summary && summary.kind !== "group") return summary.botIds[0] as BotId | undefined
+    return undefined
+  }
+  const detailsBotId = paneBotId()
 
   // Onboarding is sticky: once shown it stays until onDone, even after it creates the first Bot. A
   // profile the owner added starts empty instead, with the profile switcher at hand. Until the active
@@ -344,7 +358,14 @@ export function App(): ReactNode {
     )
   }
 
-  const newChatClose = phone ? nav.back : previous ? () => select(previous) : undefined
+  const chatColumn = () => {
+    if (search !== null) return <SearchView filters={search} onClose={phone ? nav.back : closeSearch} />
+    if (inbox) return <InboxView onClose={phone ? nav.back : closeInbox} />
+    if (conversationId) return <ChatView key={conversationId} conversationId={conversationId} />
+    if (phone) return <NewChatView onClose={nav.back} />
+    if (previous) return <NewChatView onClose={() => select(previous)} />
+    return <NewChatView />
+  }
   return (
     <>
       <AppShell
@@ -362,18 +383,12 @@ export function App(): ReactNode {
         )}
         chat={
           <>
-            {search !== null ? (
-              <SearchView filters={search} onClose={phone ? nav.back : closeSearch} />
-            ) : conversationId ? (
-              <ChatView key={conversationId} conversationId={conversationId} />
-            ) : (
-              <NewChatView onClose={newChatClose} />
-            )}
+            {chatColumn()}
             <CallBar />
           </>
         }
         details={
-          details.open && conversationId && search === null ? (
+          details.open && conversationId && search === null && !inbox ? (
             <Suspense fallback={<PaneLoading />}>
               <DetailsPane
                 key={conversationId}
