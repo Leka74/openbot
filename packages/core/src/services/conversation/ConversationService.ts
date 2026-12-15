@@ -155,8 +155,11 @@ export const ConversationServiceLive: Layer.Layer<
           const outcome = yield* orDie(entries.upsert(next))
           if (!outcome.applied) return outcome.current
           yield* publishEntry(outcome.value)
-          // A finished bot message changes the sidebar preview.
-          if (before.kind === "message" && before.streaming && next.kind === "message" && !next.streaming)
+          // A finished bot message changes the sidebar preview; an answered card, what waits on the owner.
+          if (
+            (before.kind === "message" && before.streaming && next.kind === "message" && !next.streaming) ||
+            (before.kind === "card" && next.kind === "card" && before.state.status !== next.state.status)
+          )
             yield* store.publishSummary(before.conversationId)
           return outcome.value
         }),

@@ -257,6 +257,10 @@ export class EntryRepo extends Context.Service<
     ) => Effect.Effect<Option.Option<TranscriptEntry>, RepoError>
     /** All entries of a turn, oldest first (finalize streaming items on turn end). */
     readonly listByTurn: (turnId: TurnId) => Effect.Effect<ReadonlyArray<TranscriptEntry>, RepoError>
+    /** Cards still waiting on the owner (`state.status` pending), oldest first; in one chat, or in all of them. */
+    readonly listPendingCards: (
+      conversationId?: ConversationId,
+    ) => Effect.Effect<ReadonlyArray<TranscriptEntry>, RepoError>
   }
 >()("openbot/core/EntryRepo") {}
 

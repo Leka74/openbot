@@ -291,6 +291,17 @@ export const makeMemoryEntryRepo = (index?: MemorySearchIndex) =>
         ),
       listByTurn: (turnId) =>
         Effect.sync(() => [...entries.values()].filter((e) => e.turnId === turnId).sort(compareEntries)),
+      listPendingCards: (conversationId) =>
+        Effect.sync(() =>
+          [...entries.values()]
+            .filter(
+              (e) =>
+                e.kind === "card" &&
+                e.state.status === "pending" &&
+                (conversationId === undefined || e.conversationId === conversationId),
+            )
+            .sort(compareEntries),
+        ),
     })
   })
 

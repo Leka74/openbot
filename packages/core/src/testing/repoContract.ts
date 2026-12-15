@@ -411,6 +411,26 @@ export const repoContractCases: ReadonlyArray<RepoContractCase> = [
   ),
 
   contractCase(
+    "EntryRepo: listPendingCards (pending cards only, oldest first, in one chat or all)",
+    Effect.gen(function* () {
+      const repo = yield* EntryRepo
+      const a = conversationId("cnv_pending_a")
+      const b = conversationId("cnv_pending_b")
+      yield* repo.upsert(makeCardEntry({ id: entryId("ent_p2"), conversationId: a, createdAt: 2 }))
+      yield* repo.upsert(makeCardEntry({ id: entryId("ent_p1"), conversationId: b, createdAt: 1 }))
+      yield* repo.upsert(
+        makeCardEntry({ id: entryId("ent_done"), conversationId: a, createdAt: 3, state: { status: "resolved" } }),
+      )
+      yield* repo.upsert(makeMessageEntry({ id: entryId("ent_msg"), conversationId: a, createdAt: 4 }))
+      yield* equal(ids(yield* repo.listPendingCards()), ["ent_p1", "ent_p2"], "every chat")
+      yield* equal(ids(yield* repo.listPendingCards(a)), ["ent_p2"], "one chat")
+      const answered = yield* some(yield* repo.get(entryId("ent_p2")), "ent_p2")
+      if (answered.kind === "card") yield* repo.upsert({ ...answered, revision: 1, state: { status: "dismissed" } })
+      yield* equal(ids(yield* repo.listPendingCards(a)), [], "answered")
+    }),
+  ),
+
+  contractCase(
     "RequestRepo: filters and native id lookup",
     Effect.gen(function* () {
       const repo = yield* RequestRepo
