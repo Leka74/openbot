@@ -11,6 +11,7 @@ import {
   type EntryPageAfterQuery,
   type EntryPageQuery,
   EntryRepo,
+  InboxRepo,
   RequestRepo,
   TurnRepo,
 } from "../../../ports/repos.ts"
@@ -100,16 +101,20 @@ export const previewFor = (
 
 export const summarize = (
   conversation: Conversation,
-): Effect.Effect<ConversationSummary, never, EntryRepo | RequestRepo | TurnRepo> =>
+): Effect.Effect<ConversationSummary, never, EntryRepo | RequestRepo | InboxRepo | TurnRepo> =>
   Effect.gen(function* () {
     const requests = yield* RequestRepo
     const entries = yield* EntryRepo
+    const inbox = yield* InboxRepo
     const pending = yield* Effect.orDie(requests.list({ conversationId: conversation.id, statuses: ["pending"] }))
     // Cards without a request that wait on the owner too: a `show_ui` card with actions, a Slack draft.
     const cards = yield* Effect.orDie(entries.listPendingCards(conversation.id))
     const waitingCards = cards.filter(
       (e) => e.kind === "card" && (e.card.type === "ui" || e.card.type === "slack-draft"),
     )
+    // What the owner marked done in the inbox no longer asks for them here either.
+    const waiting = [...pending.map((r) => r.cardEntryId), ...waitingCards.map((e) => e.id)]
+    const dismissed = yield* Effect.orDie(inbox.dismissed(waiting))
     const preview = yield* previewFor(conversation)
     return compact<ConversationSummary>({
       id: conversation.id,
@@ -119,7 +124,7 @@ export const summarize = (
       lastActivityAt: conversation.lastActivityAt,
       preview,
       unreadCount: conversation.unreadCount,
-      pendingRequestCount: pending.length + waitingCards.length,
+      pendingRequestCount: waiting.filter((id) => !dismissed.has(id)).length,
       hiddenFromSidebar: conversation.hiddenFromSidebar,
       sectionId: conversation.kind === "group" ? conversation.sectionId : undefined,
       sidebarOrder: conversation.kind === "group" ? conversation.sidebarOrder : undefined,

@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import type { EntryId, KnownRosterChange, KnownRosterStreamItem, RequestId, RuntimeRequest } from "@openbot/contracts"
+import type {
+  ConversationId,
+  EntryId,
+  KnownRosterChange,
+  KnownRosterStreamItem,
+  RequestId,
+  RuntimeRequest,
+} from "@openbot/contracts"
 import { Effect, Stream } from "effect"
 import { BootRecovery, ConversationService, InboxRepo, LiveHub, Orchestrator } from "../../src/ports/index.ts"
 import { makeRequest, runTest } from "../../src/testing/index.ts"
@@ -194,8 +201,73 @@ describe("the inbox", () => {
     expect(out.forgotten).toEqual([])
     expect(out.missing).toMatchObject({ _tag: "NotFound", entity: "inbox item" })
     expect(out.answered).toBeUndefined()
-    // the card still waits in its chat, so the chat keeps needing the owner
-    expect(out.stillPending).toBe(2)
+    // the card still waits in its chat, but only the approval still needs the owner there
+    expect(out.stillPending).toBe(1)
+  })
+
+  test("Done takes an item off its chat's needs-you count, on every client live; an answer leaves it off", async () => {
+    const out = await runTest(
+      Effect.gen(function* () {
+        const conversations = yield* ConversationService
+        const hub = yield* LiveHub
+        const { ada, dm, approvalId, decisionId } = yield* seed
+        const bo = yield* createBot("Bo")
+        const group = yield* conversations.createGroup({ title: "Launch crew", memberBotIds: [ada.id, bo.id] })
+        const draft = yield* conversations.appendEntry({
+          kind: "card",
+          conversationId: group.id,
+          author: { kind: "bot", botId: bo.id },
+          card: { type: "slack-draft", team: "Acme", channelId: "D1", to: "Dana", text: "Yes, the 9th works." },
+          state: { status: "pending" },
+        })
+        const phone = yield* collect(hub.subscribeRoster({}))
+        const desktop = yield* collect(hub.subscribeRoster({}))
+        const before = { dm: (yield* conversations.summary(dm)).pendingRequestCount }
+        yield* conversations.dismissInboxItem(approvalId)
+        yield* conversations.dismissInboxItem(draft.id)
+        yield* conversations.dismissInboxItem(decisionId)
+        // answered in its chat after Done: still off
+        yield* conversations.updateEntry(decisionId, (e) =>
+          e.kind === "card" ? { ...e, state: { status: "resolved", detail: "Roll out" } } : e,
+        )
+        // a new ask in the chat counts again
+        yield* conversations.appendEntry({
+          kind: "card",
+          conversationId: dm,
+          author: { kind: "bot", botId: ada.id },
+          card: { type: "ui", version: 1, blocks: [], fallback: "Ship it?", actions: [{ id: "ship", label: "Ship" }] },
+          state: { status: "pending" },
+        })
+        const chat = (id: ConversationId) => (id === dm ? "dm" : "group")
+        const counts = (items: ReadonlyArray<KnownRosterStreamItem>) =>
+          items.flatMap((i) =>
+            i.kind === "change" && i.change.type === "conversation.upserted"
+              ? [`${chat(i.change.conversation.id)}:${i.change.conversation.pendingRequestCount}`]
+              : [],
+          )
+        yield* eventually(
+          Effect.map(desktop.items, (items) => counts(items).includes("dm:1")),
+          "the new ask",
+        )
+        const [first] = yield* Stream.runCollect(hub.subscribeRoster({}).pipe(Stream.take(1)))
+        const reloaded = first?.kind === "snapshot" ? first.conversations : []
+        return {
+          before,
+          phone: counts(yield* phone.items),
+          desktop: counts(yield* desktop.items),
+          reloaded: reloaded.map((c) => c.pendingRequestCount),
+          group: (yield* conversations.summary(group.id)).pendingRequestCount,
+        }
+      }),
+      appLayer(),
+    )
+    expect(out.before.dm).toBe(2)
+    // the answer after Done changes nothing; the new ask counts
+    const expected = ["dm:1", "group:0", "dm:0", "dm:1"]
+    expect(out.desktop).toEqual(expected)
+    expect(out.phone).toEqual(expected)
+    expect(out.reloaded.sort()).toEqual([0, 0, 1])
+    expect(out.group).toBe(0)
   })
 
   test("a client resuming after a restart sees the expired approvals leave, and their dismissals go", async () => {

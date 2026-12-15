@@ -113,7 +113,7 @@ export const ConversationServiceLive: Layer.Layer<
     const bots = yield* BotRepo
     const settings = yield* SettingsRepo
     const ids = yield* IdGen
-    const repos = yield* Effect.context<EntryRepo | RequestRepo | TurnRepo>()
+    const repos = yield* Effect.context<EntryRepo | RequestRepo | InboxRepo | TurnRepo>()
     const turnRepo = yield* TurnRepo
     /** Part of work handed over on a voice call (it does not move the conversation). */
     const inVoiceTurn = (entry: KnownTranscriptEntry) =>
@@ -683,6 +683,7 @@ export const ConversationServiceLive: Layer.Layer<
             if (!isPendingCard(entry.value)) return
             yield* orDie(inbox.dismiss(itemId, yield* Clock.currentTimeMillis))
             yield* store.publishInboxRemoved(entry.value.conversationId, [itemId])
+            yield* store.publishSummary(entry.value.conversationId)
           }),
         )
       }),

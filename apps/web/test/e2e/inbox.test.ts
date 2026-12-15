@@ -1,7 +1,8 @@
 // E2E: the Inbox against the real brain. A Bot's card shows up live while the Inbox is open and leaves
 // live when it is answered on another device; an answer given here is held for 5 seconds (Undo sends
 // nothing), then reaches the Bot; Done is stored, so the item stays off after a reload and on another
-// device while its card still waits in the chat. Screenshots: e2e-inbox-*.png.
+// device while its card still waits in the chat, and it no longer flags the chat as needing the owner.
+// Screenshots: e2e-inbox-*.png.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import type { Bot, EntryId } from "@openbot/contracts"
 import type { Browser } from "playwright-core"
@@ -70,8 +71,8 @@ describe.skipIf(!hasChromium)("e2e: the Inbox", () => {
     return entry?.kind === "card" ? entry.state.status : undefined
   }
 
-  /** What a fresh client (another device) gets in its roster snapshot. */
-  const inboxElsewhere = async () => {
+  /** The roster snapshot a fresh client (another device) gets. */
+  const rosterElsewhere = async () => {
     const other = await connectRpc(brain)
     const watch = other.watchRoster()
     try {
@@ -79,12 +80,19 @@ describe.skipIf(!hasChromium)("e2e: the Inbox", () => {
         async () => watch.state(),
         (s) => s.bots.size > 0,
         { label: "another device's roster" },
-      ).then((s) => [...s.inbox.keys()])
+      )
     } finally {
       await watch.stop()
       await other.close()
     }
   }
+  const inboxElsewhere = async () => [...(await rosterElsewhere()).inbox.keys()]
+  /** Iris's chat as another device's sidebar counts it: what waits on the owner there. */
+  const waitingElsewhere = async () =>
+    (await rosterElsewhere()).conversations.get(iris.directConversationId)?.pendingRequestCount
+
+  /** Iris's chat row in the sidebar, while it flags that the chat needs the owner. */
+  const flagged = () => app.page.locator(`[data-row="${iris.id}"][data-status="attention"]`)
 
   beforeAll(async () => {
     brain = await startBrain()
@@ -160,6 +168,39 @@ describe.skipIf(!hasChromium)("e2e: the Inbox", () => {
     expect(await row(id).count()).toBe(0)
     expect(await cardStatus(id)).toBe("pending")
     await app.shot("e2e-inbox-done-after-reload")
+    expect(app.errors).toEqual([])
+  }, 60_000)
+
+  test("Done also clears the chat's needs-you flag, here and on another device; Undo keeps it", async () => {
+    for (const itemId of await inboxElsewhere()) await rpc.call((c) => c["inbox.dismiss"]({ itemId }))
+    await flagged().waitFor({ state: "detached" })
+    const id = await decision("Bump the CDN cache TTL to a day?")
+    await flagged().waitFor()
+    await row(id).click()
+    await app.page.getByTestId("inbox-done").click()
+    await app.page.getByTestId("inbox-flash").getByText("Undo").waitFor()
+    await app.page.keyboard.press("z")
+    await app.page.getByTestId("inbox-item").waitFor()
+    await Bun.sleep(PAST_HOLD)
+    expect(await flagged().count()).toBe(1)
+    expect(await waitingElsewhere()).toBe(1)
+
+    await app.page.getByTestId("inbox-done").click()
+    await flagged().waitFor({ state: "detached", timeout: PAST_HOLD + 5_000 })
+    expect(await waitingElsewhere()).toBe(0)
+    await app.shot("e2e-inbox-done-chat-unflagged")
+    await app.page.reload()
+    await app.page.locator(`[data-row="${iris.id}"]`).waitFor()
+    expect(await flagged().count()).toBe(0)
+    // answered in its chat after Done: the chat stays unflagged
+    await rpc.call((c) => c["cards.act"]({ entryId: id, actionId: "hold", values: {} }))
+    await eventually(
+      () => cardStatus(id),
+      (s) => s === "resolved",
+      { label: "the answer on the brain" },
+    )
+    expect(await flagged().count()).toBe(0)
+    expect(await waitingElsewhere()).toBe(0)
     expect(app.errors).toEqual([])
   }, 60_000)
 })
